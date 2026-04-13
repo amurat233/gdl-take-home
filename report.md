@@ -40,15 +40,45 @@
 - Central claim: GWL/IGWL(k) characterises body order but not parity. Parity is complementary to body order: neither axis subsumes the other, though parity sensitivity requires a minimum body order of 4.
 - Present the 2×4 table formally.
 
-Joshi et al explores two classes of geometric GNNs: $\mathfrak{G}$-equivariant models and $\mathfrak{G}$-invariant models. Under the GWL framework the equivariant models are provably strictly more expressive than the invariant ones. Each class of models is further divided by body order, with higher order models more expressive than lower order ones. We propose a further distinction by looking at models that are partially invariant by modifying the invariance group $\mathfrak{G}$.
+```markdown
+**3.1 Parity as an Axis of Expressivity**
 
-The set of SO(3) group actions is a proper subset of O(3) actions. In terms of matrix notation, the SO(3) group contains all proper rotations, matrices $Q$ such that $Q^\top Q = I$ and $det(Q)=1$. This is different to the O(3) group where $det(Q)$ may be $/plusminus 1$.
+Joshi et al. explore two classes of geometric GNNs: $\mathfrak{G}$-equivariant models and $\mathfrak{G}$-invariant models. Under the GWL framework, equivariant models are provably strictly more expressive than invariant ones (Theorem 8). Each class is further stratified by body order, with IGWL$(k)$ strictly more powerful than IGWL$(k-1)$ for $k \leq 5$ (Proposition 12). However, the GWL framework treats the symmetry group $\mathfrak{G}$ as a fixed choice, either $O(3)$ or $SO(3)$, and does not address what happens when the same geometric feature is analysed under different symmetry groups. We propose that this choice constitutes a complementary axis of expressivity: **parity sensitivity**.
 
-Given this not all SO(3) invariant models are also O(3) invariant, in particular, we may have models that are able to determine when the geometry of our graph has been reflected. Thus we have a set of models which propogate local invariant **pseudoscalar** features, that are strictly more expressive than the $$\mathfrak{G}$$-invariant models discussed in joshi et al. These features must be invariant to rotations while being equivariant to reflections. In particular:
+The group $SO(3)$ consists of all proper rotations, these are orthogonal matrices $Q$ satisfying $Q^\top Q = I$ and $\det(Q) = 1$. The group $O(3)$ additionally includes improper rotations (reflections and rotoinversions), where $\det(Q) = \pm 1$. Since $SO(3) \subset O(3)$, every $O(3)$-invariant function is also $SO(3)$-invariant, but the converse does not hold.
 
-$$f(QX) = det(Q)f(X)$$
+We define a feature $f$ as parity sensitive if it is $SO(3)$-invariant but not $O(3)$-invariant. Adopting standard terminology from chemistry, these types of features enable the model to distinguish between enantiomers of geometric graphs. Two geometric graphs are enantiomers of each other if they are related by an improper rotation but no proper rotation maps one to the other, i.e. they lie in the same O(3)-orbit but different SO(3)-orbits. In particular, for parity sensitivity we must have:
 
-Another class of geometric graph models may be those that are invariant to reflections but equivariant to rotations; however, this study is only concerned with the reflection-invariant type of models due to their importance in determining the chirality dependant features of molecules.
+- SO(3)-invariance: $f(QX) = f(X)$ for all $Q$ with $\det(Q) = 1$
+- Not O(3)-invariant: there exists some $Q$ with $\det(Q) = −1$ such that $f(QX) \neq f(X)$
+
+One such example of geometric feature $f$ is a **pseudoscalar**, where for any $Q \in O(3)$:
+
+$$f(QX) = \det(Q) f(X)$$
+
+For proper rotations ($\det(Q) = 1$), $f$ is invariant, but for improper rotations ($\det(Q) = -1$), $f$ changes sign. A pseudoscalar is therefore a parity sensitive feature.
+
+Crucially, parity sensitivity is complementary to body order: neither axis subsumes the other. A model can use high body-order features — even encoding the full local neighbourhood geometry via covariance-based local reference frames — while remaining $O(3)$-invariant and therefore chirality-blind. Conversely, the signed tetrahedral volume, requires only 4-body information. The formal table below summarises this two-dimensional taxonomy by giving examples of the types of features/models that fall within each category.
+
+| Body order | $O(3)$-invariant (parity-even) | $SO(3)$-invariant, not $O(3)$-invariant (parity-sensitive) |
+|---|---|---|
+| **2-body** (pairs) | Pairwise distance $\|r_{ij}\|$ | *Empty* |
+| **3-body** (triples) | Bond angle $\theta_{ijk} = \arccos(\hat{r}_{ij} \cdot \hat{r}_{ik})$ | *Empty* |
+| **4-body** (quadruples) | Unsigned dihedral angle; unsigned volume $|\det[\cdots]|$ | Signed tetrahedral volume $\chi = \det[r_1 - r_4,\, r_2 - r_4,\, r_3 - r_4]$; oriented torsion angle |
+| **$n$-body** (full neighbourhood) | Frame-averaged covariance LRF (all $2^3 = 8$ sign-flip frames) | Chiral frame-averaged covariance LRF (restricted to the $4$ right-handed frames) |
+
+Note there are no parity sensitive features that have a body order $<4$, this is proved in section 3.3.
+
+Here is the same table categorising previous work into this framework:
+
+| Body order | $O(3)$-invariant (parity-even) | $SO(3)$-invariant, not $O(3)$-invariant (parity-sensitive) |
+|---|---|---|
+| **2-body** | SchNet, CGCNN | — |
+| **3-body** | DimeNet, GemNet-T | — |
+| **4-body** | — | SphereNet (oriented torsion angles); ChIRo; MolKGNN (signed volumes) |
+| **$n$-body** | — | — |
+
+Models propagating equivariant features (tensor order $> 0$) **between layers** fall outside this taxonomy into the GWL class: E(n)-GNN, PaiNN (Cartesian vectors); TFN, SEGNN, SE(3)-Transformer, MACE (spherical tensors).
 
 **3.2 Level 1: Distances Are Chirality-Blind**
 - Theorem: ‖rᵢⱼ‖ is O(3)-invariant (true scalar).

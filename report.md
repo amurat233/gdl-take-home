@@ -85,35 +85,127 @@ Models propagating equivariant features (tensor order $> 0$) **between layers** 
 - Corollary: any function of pairwise distances cannot distinguish enantiomers.
 - Connection to IGWL(2).
 
+Inspired by SchNet, we will use distance as a body-order 2 baseline to show that while increasing body-order may increase performance on predictions that don't depend on chirality, we should expect to see them perform equally poorly on tasks where chirality is critical.
+
+As $||Q(r_i-r_j)|| = ||r_i-r_j||$ for all orthogonal matrices $Q$, distance is an O(3)-invariant feature, which is unable to distinguish graph enantiomers. A direct consequence of this is that distance cannot be a parity sensitive feature.
+
 **3.3 No Chirality-Sensitive Scalar Below 4-Body Order**
 - Theorem: the simplest pseudoscalar in 3D requires three linearly independent vectors, hence four atomic positions.
 - Proof sketch: at 2-body, only ‖r‖ exists. At 3-body, cross product is a pseudovector not a scalar; contraction requires a 4th vector.
 
-**3.4 Level 2: Signed Volume Is Chirality-Sensitive**
-- Theorem: χ = det[r₁−r₄, r₂−r₄, r₃−r₄] is SO(3)-invariant and flips under reflection.
-- Proof via det(RX) = det(R)det(X).
-- Separation result for enantiomers.
-- Discuss canonical ordering and <4 neighbour fallback.
+**3.3 No Parity-Sensitive Scalar Below 4-Body Order**
 
-**3.5 Level 3a: The Parity Trap (Frame Averaging over All 8 Frames)**
-- Covariance eigenvalues are O(3)-invariant; eigenvectors are defined up to sign, giving 2³ = 8 possible frames.
-- The set of all 8 frames is E(3)-equivariant (Puny et al., Proposition 1): under any rotation or reflection, the frame set maps to itself (set-wise). By Theorem 1, averaging mlp_msg over all 8 frames yields an E(3)-invariant message.
-- Key negative result: despite using rich n-body geometric information (full neighbourhood covariance), the model is chirality-blind because both orientations are included in the average. High body order ≠ chirality sensitivity.
-- Note: averaging raw projections over all 8 sign flips gives zero; the averaging must occur after the nonlinear message function to preserve expressivity (Puny et al., Theorem 4).
+```latex
+Using a geometric argument we show that parity-sensitive features require a body-order of at least 4.
 
-**3.6 Level 3b: Restricting to Right-Handed Frames**
-- Construction: from the 8 frames, keep only the 4 with det(g) = +1. This is the SE(3)-equivariant frame from Puny et al. (Section 3.1, SE(d) case).
-- Under R ∈ SO(3): right-handed frames map to right-handed frames → average is SO(3)-invariant.
-- Under reflection P (det = −1): right-handed frames become left-handed → the frame set changes, the average changes → NOT O(3)-invariant, hence chirality-sensitive.
-- Connection: Level 3b uses a strict subset (4 of 8) of Level 3a's frames. The excluded 4 frames are exactly the parity-flipped (left-handed) versions. This restriction encodes the same type of parity information as Level 2's signed volume — both depend on behaviour under improper rotations. The difference between 3a and 3b is purely the parity treatment, with body order held constant.
+\begin{lemma}
+Let $\mathcal{V} \subseteq (\mathbb{R}^3)^m$ be a set of ordered $m$-tuples of vectors in $\mathbb{R}^3$. If $\mathcal{O}_{SO(3)}(V) = \mathcal{O}_{O(3)}(V)$ for every $V \in \mathcal{V}$, then no parity-sensitive function exists on $\mathcal{V}$.
+\end{lemma}
 
-### 4. Methodology (~1 page)
+\begin{proof}
+Let $f$ be $SO(3)$-invariant and let $Q \in O(3)$ with $\det(Q) = -1$. By hypothesis, there exists $R \in SO(3)$ such that $QV = RV$. Then $f(QV) = f(RV) = f(V)$, where the second equality follows from $SO(3)$-invariance. Since this holds for all $V \in \mathcal{V}$ and all improper $Q$, $f$ is $O(3)$-invariant.
+\end{proof}
 
-- `InvariantMPNNLayer` backbone (from Practical 4) and IGWL classification.
-- Feature implementations (concise, referencing Section 3). For Levels 3a/3b: covariance eigendecomposition is precomputed per atom; the 8 (or 4) frame projections are batched along the edge dimension and processed through mlp_msg in parallel, then mean-reduced. This is a constant-factor overhead (8× or 4× per edge) over Level 1.
-- CIP canonical ordering for Level 2 is precomputed once per dataset.
-- Degenerate eigenvalue fallback: if min|λᵢ − λⱼ| < ε for an atom, drop LRF features for that atom and fall back to distance-only message.
-- Hyperparameters, datasets (QM9, ChIRo), training details.
+\begin{theorem}
+For $m \leq 2$ vectors in $\mathbb{R}^3$ (equivalently, body order $\leq 3$), the $SO(3)$-orbit and $O(3)$-orbit of every configuration coincide. Consequently, no parity-sensitive feature exists below 4-body order.
+\end{theorem}
+
+\begin{proof}
+Let $V = (v_1, \ldots, v_m)$ with $m \leq 2$, and let $Q \in O(3)$ with $\det(Q) = -1$. We construct $R \in SO(3)$ such that $Rv_i = Qv_i$ for all $i$.
+
+The vectors $v_1, \ldots, v_m$ span a subspace $W \subseteq \mathbb{R}^3$ of dimension $d \leq \min(m, 3) \leq 2$. Since $d \leq 2$, the orthogonal complement $W^\perp$ has dimension at least 1. Let $n \in W^\perp$ be a unit vector and define:
+$$R = Q \cdot H_n$$
+where $H_n = I - 2nn^\top$ is the Householder reflection through the plane orthogonal to $n$. Since $\det(Q) = -1$ and $\det(H_n) = -1$, we have $\det(R) = 1$, so $R \in SO(3)$. For any $v_i \in W$, since $n \in W^\perp$ we have $n^\top v_i = 0$, giving:
+$$H_n v_i = v_i - 2(n^\top v_i)n = v_i$$
+Hence $Rv_i = QH_n v_i = Qv_i$ for all $i$. This shows $QV \in \mathcal{O}_{SO(3)}(V)$, so the orbits coincide. The result then follows from the Lemma.
+\end{proof}
+
+```
+
+For any $m \geq 3$, this construction no longer holds, and in fact we can find parity sensitive functions of body-order greater than 2.
+
+**3.4 Body-Order 4: Signed Volume Is Chirality-Sensitive**
+We define the signed volume function $\chi(v_1, v_2, v_3) = \det[v_1, v_2, v_3]$ where $v_1, v_2, v_3 \in \mathbb{R}^3$ (technically this is the signed volume of the parallelepiped defined by the vectors, but this is the same as the tetrahedral volume up to a constant factor of $\frac{1}{6}$). Given an ordered tuple of position vectors $(r_1, \ldots, r_4)$, where $r_4$ is the central atom, we define a body-order 4 function $f(r_1, \ldots, r_4) = \det[r_1 - r_4,\; r_2 - r_4,\; r_3 - r_4]$. Since $f$ depends only on displacement vectors from $r_4$, it is invariant to global translations $r_i \mapsto r_i + t$. For rotational symmetry, let $V = [r_1 - r_4,\; r_2 - r_4,\; r_3 - r_4]$ denote the $3 \times 3$ matrix of column vectors. Under a rotation $Q$, each displacement transforms as $Q(r_i - r_4)$, so $V \mapsto QV$. Given that $\det(QV) = \det(Q)\det(V)$, we have that for all $Q \in SO(3)$, $\det(QV) = \det(V)$; the same is clearly not true for $Q \in O(3) \setminus SO(3)$, as we may have $\det(Q) = -1$, giving $\det(QV) = -\det(V)$. Therefore, we have a function $f$ which is both SE(3)-invariant and **not** E(3)-invariant, implying parity sensitivity by definition.
+
+This immediately yields a separation result for enantiomers: if a molecule and its mirror image are related by a reflection $P \in O(3)$ with $\det(P) = -1$, then $f$ maps the original configuration to $+\det(V)$ and the reflected configuration to $-\det(V)$. Whenever $\det(V) \neq 0$ (i.e. the four atoms are not coplanar), the two enantiomers are mapped to distinct values, so $f$ provably distinguishes them.
+
+One caveat is that the parity-sensitivity of this function is dependent on having a deterministic ordering for the tuple of vectors, as swapping any two vectors $v_i, v_j$ negates the determinant. In order to establish an ordering for $(r_1, r_2, r_3)$ given central atom $r_4$, we use the Cahn–Ingold–Prelog (CIP) priority rules to order the neighbours in decreasing priority. When CIP cannot establish a strict total order over the neighbours — for instance, when two or more substituents are chemically identical or the node has fewer than 3 constituent neighbours — we set the signed volume feature to 0.
+
+For our non-parity aware baseline, we simply take the magnitude of the signed volume feature to destroy the negation effect of an improper rotation.
+
+**3.5 Frame Averaging over Local Reference Frames**
+
+For our most expressive feature we use a Local Reference Frame (LRF) to encode full geometric information about our central atom. By taking averages of the encoded positions over different reference frames, we show that chirality sensitivity depends on which frames are included in the average and not just on the richness of the geometric information itself.
+
+Given a node $i$ in our graph with a set of neighbours $\mathcal{N}_i$, we define the $3 \times 3$ matrix $\Sigma_i = \frac{1}{|\mathcal{N}_i|} \sum_{j \in \mathcal{N}_i} r_{ij}\, r_{ij}^\top$, where $r_{ij} = r_j - r_i$, known as the covariance matrix. Since this only uses relative positions, it is invariant under global translations. By taking the eigenvectors of $\Sigma_i$, $\{e_1, e_2, e_3\}$ (in order of decreasing eigenvalue) as a basis we are able to create an LRF into which we can project our neighbours' positions: given a neighbour $j$ and an LRF defined by the eigenvector matrix $g=[ e_1;  e_2; e_3]$, $g^\top r_{ij}$ is the position of $j$ in the coordinate system defined by our LRF. However the eigenvectors are only defined up to sign: $e_k$ and $-e_k$ are both valid eigenvectors. This creates a $2^3 = 8$-fold sign ambiguity. Rather than resolving to a single LRF via an arbitrary sign convention, we follow the Frame Averaging (FA) approach of Puny et al. (2022) and define the set of all 8 sign-flip frames $\mathcal{F}_i = \{ g = [\alpha_1 e_1, \alpha_2 e_2, \alpha_3 e_3] \mid \alpha_k \in \{\pm 1\} \}$.
+
+Each frame is an $n$-body feature in the IGWL hierarchy, meaning we cannot achieve a more expressivity by increasing body-order further. We now show that having a maximal body-order is not sufficient for parity-sensitivity, by considering two sets of reference frames, one which produces a parity sensitive model and one which does not.
+
+The **parity-insensitive** variant averages over all 8 frames:
+$$m_{ij}^{\text{all}} = \frac{1}{8} \sum_{g \in \mathcal{F}_i} \psi\left(h_i,\ h_j,\ e_{ij},\ \|r_{ij}\|,\ g^\top r_{ij}\right).$$
+The **parity-sensitive** variant restricts to the 4 right-handed frames $\mathcal{F}_i^+ = \{ g \in \mathcal{F}_i \mid \det(g) = +1 \}$:
+$$m_{ij}^{\text{chiral}} = \frac{1}{4} \sum_{g \in \mathcal{F}_i^+} \psi\left(h_i,\ h_j,\ e_{ij},\ \|r_{ij}\|,\ g^\top r_{ij} \right).$$
+Under $Q \in O(3)$, each eigenvector transforms as $e_k$ maps to  $Qe_k$, so each frame is transformed using the map $g \mapsto Qg$. The projection becomes $(Qg)^\top(Qr_{ij}) = g^\top Q^\top Q\, r_{ij} = g^\top r_{ij}$, so the LRF projections themselves are unchanged regardless of $Q$. However, by considering how the set of frames over which we take our average changes under improper rotations we can determine if the message is parity sensitive.
+
+Under $Q \in O(3)$, we observe the following transformations $\Sigma_i \mapsto Q\Sigma_i Q^\top$, $e_k \mapsto Qe_k$ and $\mathcal{F}_i \mapsto Q\mathcal{F}_i$. The frame set is also rotated, but the bijection $g \leftrightarrow Qg$ pairs each original frame with a transformed frame through which the projection is identical: $(Qg)^\top(Qr_{ij}) = g^\top r_{ij}$, this equality holds because $Q^\top Q=I$. Since the parity-insensitive variant averages over all 8 sign-flip frames, and both the original and transformed molecules generate the same set of projected coordinates, the average is unchanged. The message $m_{ij}^{\text{all}}$ is therefore $E(3)$-invariant. The 8 frames comprise 4 right-handed ($\det(g)=+1$) and 4 left-handed ($\det(g)=-1$) orientations. Given this O(3) invariance we know that these messages are chirality-blind, despite its LRF projections encoding the full angular structure of the neighbourhood and being an n-body feature.
+
+For the parity-sensitive variant, the same bijection $g \leftrightarrow Qg$ applies, with $(Qg)^\top(Qr_{ij}) = g^\top r_{ij}$. Under a proper rotation $Q \in SO(3)$, $\det(Qg) = \det(g)$. This means that each frame in $\mathcal{F}_i^+$ is paired with a frame in our transformed set $Q\mathcal{F}_i^+$. So under the transformation $Q$ we end up taking an average over frames in $Q\mathcal{F}_i^+$ which due to the bijection has the same projections as frames in $\mathcal{F}_i^+$, so $m_{ij}^{\text{chiral}}$ is $SO(3)$-invariant. On the other hand, under an improper rotation $P$ with $\det(P) = -1$, $\det(Pg) = -\det(g)$, so the bijection maps right-handed frames to left-handed frames. The transformed molecule's right-handed frames $P\mathcal{F}_i^+$ correspond to the original molecule's left-handed frames $\mathcal{F}_i^-$, and any sufficiently expressive function $\psi$ (such as an MLP) will have a different average over $\mathcal{F}_i^-$ than over $\mathcal{F}_i^+$. The message $m_{ij}^{\text{chiral}}$ is therefore **not** $O(3)$-invariant, making this variant $SE(3)$-invariant and chirality-sensitive.
+
+Based on the IGWL framework both models are equally expressive, with the only difference being the set of reference frames over which we take our average, however we have now shown that one model is parity sensitive while the other one is not.
+
+One practical consideration: when $\Sigma_i$ has degenerate eigenvalues (e.g. in planar or linear neighbourhoods), the eigenvectors are ill-defined, meaning no LRF can be constructed. We fall back to distance-only messages for such atoms by setting all LRF embeddings to 0; this is rare in practice for organic molecules.
+
+### 4. Methodology
+
+#### 4.1 Shared Backbone
+
+In order to isolate the effects of the geometric features from other architectural decisions, all experiments will use the `InvariantMPNNLayer` from Practical 4 of the GDL Course (citation).
+
+The update rule at layer $\ell$ is:
+
+$$h_i^{(\ell+1)} = \phi\!\left(h_i^{(\ell)},\; \sum_{j \in \mathcal{N}_i} \psi\!\left(h_i^{(\ell)},\, h_j^{(\ell)},\, \mathbf{g}_{ij}\right)\right)$$
+
+where $\psi: \mathbb{R}^{2d + d_g} \to \mathbb{R}^d$ and $\phi: \mathbb{R}^{2d} \to \mathbb{R}^d$ are two-layer MLPs with BatchNorm and ReLU activations. 
+
+The geometric feature vector $\mathbf{g}_{ij} \in \mathbb{R}^{d_g}$ is the sole experimental variable; all other components ( such as MLP architectures, sum aggregation, residual connections, global mean-pool readout, and linear prediction head) remain fixed across conditions. Neighbourhoods $\mathcal{N}_i$ follow covalent bond topology. All models are IGWL-class as they have tensor order 0 and have no equivariant propagation between layers.
+
+Like in the practical, geometric features are recomputed from raw atomic positions at every layer, ensuring chirality information is freshly injected rather than diluted by successive aggregations.
+
+#### 4.2 Geometric Feature
+
+We instantiate five models with different geometric features spanning the body-order × parity taxonomy from Section 3. Edge features (4-dimensional bond-type one-hot encoding) are concatenated with $\mathbf{g}_{ij}$ in all conditions.
+
+**2-body, parity-insensitive.** The geometric feature is the scalar interatomic distance:
+$$\mathbf{g}_{ij} = \left[\|r_{ij}\|\right] \in \mathbb{R}^1.$$
+This corresponds to IGWL(2) and serves as the SchNet-class baseline.
+
+**4-body, parity-sensitive.** For each atom $i$ with at least three CIP-orderable neighbours, we compute the signed volume $\chi_i = \det[r_{\pi(1)} - r_i,\; r_{\pi(2)} - r_i,\; r_{\pi(3)} - r_i]$ where $\pi$ is the CIP priority ordering. When CIP cannot establish a strict total order or $|\mathcal{N}_i| < 3$, we set $\chi_i = 0$. The geometric feature vector is:
+$$\mathbf{g}_{ij} = \left[\|r_{ij}\|,\; \chi_i,\; \chi_j\right] \in \mathbb{R}^3.$$
+Including both endpoint volumes allows the message function to capture interactions between chiral centres.
+
+**4-body, parity-insensitive.** In order to remove the chirality sensitivity of the 4-body feature we take the magnitude of the volume $|\chi_i|$ instead:
+$$\mathbf{g}_{ij} = \left[\|r_{ij}\|,\; |\chi_i|,\; |\chi_j|\right] \in \mathbb{R}^3.$$
+Same body order, same information content up to sign. Any performance gap on chirality tasks is attributable purely to parity sensitivity.
+
+**$n$-body, parity-insensitive.** Using the eigendecomposition of the covariance matrix and frame set $\mathcal{F}_i$ defined in Section 3.5, we get the following message for the parity-insensitive frame averaged LRF:
+$$m_{ij} = \frac{1}{8} \sum_{g \in \mathcal{F}_i} \psi\!\left(h_i,\, h_j,\, \|r_{ij}\|,\, g^\top r_{ij}\right).$$
+The 8 projections are stacked along a batch dimension and processed through $\psi$ in a single forward pass, then averaged into a single vector. When $\Sigma_i$ has degenerate eigenvalues ($\min_{k \neq l} |\lambda_k - \lambda_l| < 10^{-6}$), the LRF projection is zeroed out, falling back to distance-only.
+
+**$n$-body, parity-sensitive.** Same as above, but we restrict our LRF set to $\mathcal{F}_i^+ = \{g \in \mathcal{F}_i \mid \det(g) = +1\}$:
+$$m_{ij} = \frac{1}{4} \sum_{g \in \mathcal{F}_i^+} \psi\!\left(h_i,\, h_j,\, \|r_{ij}\|,\, g^\top r_{ij}\right).$$
+The only difference from the parity-insensitive $n$-body condition is which frames are averaged over.
+
+#### 4.3 Datasets and Tasks
+
+**QM9 (sanity check).** QM9 is a dataset of ~130,000 small organic molecules with 19 quantum-chemical property labels computed at the DFT level of theory. We will only evaluate our models on a small subset of 3k molecules on the dipole moment magnitude target $\mu$. As the target is a scalar magnitude it is O(3) invariant so we should expect our parity sensitive models to perform the same as their corresponding parity insensitive models. Divergence would signal a confound rather than a parity effect. We will use a 1k/1k/1k split, MSE loss, and MAE as our evaluation metric in original physical units after de-normalisation.
+
+**ChIRo R/S classification (primary experiment).** Binary classification of CIP stereodescriptors from Adams et al. (2022). A parity-insensitive model is provably limited to 50% (random chance), as R/S is a descriptor of molecule structure which is computed algorithmically, a parity-sensitive model with sufficient expressivity should reach near perfect accuracy. We use benchmark-provided splits, binary cross-entropy loss, and will report accuracy and ROC-AUC for each model.
+
+**ChIRo optical rotation regression (time permitting).** Predict $[\alpha]_D$, a signed scalar that flips between enantiomers. Metrics: MAE, sign accuracy. A parity-insensitive model should achieve ~50% sign accuracy.
+
+#### 4.4 Training Protocol
+
+All models: 4 message-passing layers, hidden dimension $d = 64$, Adam optimiser (LR $10^{-3}$), ReduceLROnPlateau (factor 0.9, patience 5, min LR $10^{-5}$), batch size 32. QM9 trains for 100 epochs, ChIRo for 50. Best checkpoint selected by validation performance. Hyperparameters are fixed across all conditions — no per-condition tuning. Each configuration is run with 3 random seeds; we report mean $\pm$ standard deviation. For FA-LRF conditions, the input dimension of $\psi$ increases by 3 (the projection); MLP width remains $d = 64$.
 
 ### 5. Results (~1.5 pages)
 

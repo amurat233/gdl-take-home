@@ -47,6 +47,56 @@ def sign_accuracy(pred: torch.Tensor, true: torch.Tensor) -> float:
     return float((torch.sign(pred) == torch.sign(true)).float().mean().item())
 
 
+@torch.no_grad()
+def ranking_accuracy(
+    model: nn.Module,
+    loader: _DataLoader,
+    device: torch.device,
+) -> float:
+    """Enantiomer ranking accuracy on the ChIRo docking split.
+
+    For each enantiomer pair in the split, average the model's predictions
+    across all conformers of each stereoisomer, then check whether the sign
+    of (pred_0 - pred_1) matches the sign of (true_0 - true_1). Pairs with
+    exactly one member present are skipped. A parity-insensitive model
+    produces identical predictions for enantiomer pairs (identical distance
+    graph), so every pair is a tie and accuracy collapses to 0.5 once ties
+    are broken randomly.
+    """
+    from collections import defaultdict
+    model.eval()
+    sum_pred: dict[tuple[int, int], float] = defaultdict(float)
+    sum_true: dict[tuple[int, int], float] = defaultdict(float)
+    n_seen: dict[tuple[int, int], int] = defaultdict(int)
+    for data in loader:
+        data = data.to(device)
+        p = model(data).detach().cpu()
+        t = data.y.detach().cpu()
+        pid = data.pair_id.detach().cpu()
+        sid = data.stereo_id.detach().cpu()
+        for i in range(p.numel()):
+            key = (int(pid[i]), int(sid[i]))
+            sum_pred[key] += float(p[i])
+            sum_true[key] += float(t[i])
+            n_seen[key] += 1
+
+    pair_keys = {k[0] for k in sum_pred}
+    correct = 0
+    total = 0
+    for pk in pair_keys:
+        a, b = (pk, 0), (pk, 1)
+        if a not in sum_pred or b not in sum_pred:
+            continue
+        pred_diff = sum_pred[a] / n_seen[a] - sum_pred[b] / n_seen[b]
+        true_diff = sum_true[a] / n_seen[a] - sum_true[b] / n_seen[b]
+        if pred_diff * true_diff > 0:
+            correct += 1
+        elif pred_diff == 0.0 or true_diff == 0.0:
+            correct += 0  # conservative: exact ties count as incorrect
+        total += 1
+    return correct / max(total, 1)
+
+
 # ---------------------------------------------------------------------------
 # Loops (ported from practical_4 train/eval)
 # ---------------------------------------------------------------------------
@@ -176,6 +226,11 @@ def run_experiment(
         val_metric = lambda pred, true: roc_auc(torch.sigmoid(pred), true)
         better = lambda new, best: (best is None) or (new > best)
         mode = "max"
+    elif task == "ranking":
+        loss_fn = nn.functional.mse_loss
+        val_metric = None  # computed via ranking_accuracy(model, loader, device)
+        better = lambda new, best: (best is None) or (new > best)
+        mode = "max"
     else:
         raise ValueError(f"unknown task {task!r}")
 
@@ -189,20 +244,22 @@ def run_experiment(
     best_state = None
     history = []
 
-    t0 = time.time()
-    for epoch in range(1, n_epochs + 1):
-        train_loss = train_epoch(model, train_loader, optimizer, loss_fn, device)
-        val_score = eval_epoch(
-            model, val_loader, val_metric, device,
+    def _eval(loader):
+        if task == "ranking":
+            return ranking_accuracy(model, loader, device)
+        return eval_epoch(
+            model, loader, val_metric, device,
             denorm_std=denorm_std if task == "regression" else None,
         )
 
+    t0 = time.time()
+    for epoch in range(1, n_epochs + 1):
+        train_loss = train_epoch(model, train_loader, optimizer, loss_fn, device)
+        val_score = _eval(val_loader)
+
         if better(val_score, best_val):
             best_val = val_score
-            test_at_best = eval_epoch(
-                model, test_loader, val_metric, device,
-                denorm_std=denorm_std if task == "regression" else None,
-            )
+            test_at_best = _eval(test_loader)
             best_state = copy.deepcopy(model.state_dict())
 
         scheduler.step(val_score)

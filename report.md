@@ -201,22 +201,22 @@ The only difference from the parity-insensitive $n$-body condition is which fram
 
 **ChIRo R/S classification (primary experiment).** Binary classification of CIP stereodescriptors from Adams et al. (2022). A parity-insensitive model is provably limited to 50% (random chance), as R/S is a descriptor of molecule structure which is computed algorithmically, a parity-sensitive model with sufficient expressivity should reach near perfect accuracy. We use benchmark-provided splits, binary cross-entropy loss, and will report accuracy and ROC-AUC for each model.
 
-**ChIRo optical rotation regression (time permitting).** Predict $[\alpha]_D$, a signed scalar that flips between enantiomers. Metrics: MAE, sign accuracy. A parity-insensitive model should achieve ~50% sign accuracy.
+**ChIRo enantiomer docking ranking (secondary experiment).** The l/d (optical-rotation sign) data from Adams et al. is not publicly redistributable — it must be extracted from Reaxys — so we substitute the authors' enantiomer-docking split as a simpler stand-in for a chirality-*dependent* downstream property. Each molecule has a top docking score $s$ against an enantiosensitive protein pocket; the pickled split pairs enantiomers whose scores differ by margin $\geq 3$, so the two members of each pair are guaranteed to be separable only by a parity-sensitive model. Following Adams et al., we frame this as **pairwise ranking**: the model is trained with MSE on (z-score normalised) $s$, and at evaluation time we average predictions across a stereoisomer's conformers, then compute **ranking accuracy** — the fraction of enantiomer pairs for which $\mathrm{sign}(\hat{s}_R - \hat{s}_S) = \mathrm{sign}(s_R - s_S)$. A parity-insensitive model produces identical predictions for the two enantiomers of each pair (their atomic graphs and distance matrices are identical), so its ranking accuracy is exactly 0.5; a parity-sensitive model can exceed this floor. We use the benchmark-provided splits and subsample 5,000 conformers per split at the *pair* level (so both enantiomers of every retained pair survive) to keep runtime comparable to QM9.
 
 #### 4.4 Training Protocol
 
-All models: 4 message-passing layers, hidden dimension $d = 64$, Adam optimiser (LR $10^{-3}$), ReduceLROnPlateau (factor 0.9, patience 5, min LR $10^{-5}$), batch size 32. QM9 trains for 100 epochs, ChIRo for 50. Best checkpoint selected by validation performance. Hyperparameters are fixed across all conditions — no per-condition tuning. Each configuration is run with 3 random seeds; we report mean $\pm$ standard deviation. For FA-LRF conditions, the input dimension of $\psi$ increases by 3 (the projection); MLP width remains $d = 64$.
+All models: 4 message-passing layers, hidden dimension $d = 64$, Adam optimiser (LR $10^{-3}$), ReduceLROnPlateau (factor 0.9, patience 5, min LR $10^{-5}$), batch size 32. QM9 trains for 100 epochs, ChIRo (both R/S and docking) for 50. Best checkpoint selected by validation performance. Hyperparameters are fixed across all conditions — no per-condition tuning. Each configuration is run with 3 random seeds; we report mean $\pm$ standard deviation. For FA-LRF conditions, the input dimension of $\psi$ increases by 3 (the projection); MLP width remains $d = 64$.
 
 ### 5. Results (~1.5 pages)
 
-- Table 1: QM9 MAE for all four levels.
-- Table 2: ChIRo R/S accuracy.
-- Table 3: ChIRo optical rotation MAE + sign accuracy.
-- Highlight Level 3a at chance on chirality as empirical centrepiece.
+- Table 1: QM9 MAE for all five conditions.
+- Table 2: ChIRo R/S accuracy + ROC-AUC.
+- Table 3: ChIRo enantiomer-docking ranking accuracy.
+- Highlight the parity-insensitive n-body condition at chance (0.5) on both R/S classification and docking ranking as the empirical centrepiece.
 
 ### 6. Discussion (~1 page)
 
-**6.1 Do Results Match Theory?** Walk through each level's prediction vs outcome. Discuss the distinction between chirality *detection* (R/S classification — can the model tell enantiomers apart?) and chirality-sensitive *property prediction* (optical rotation — can it use chirality information for a downstream physical task?). SphereNet's 98.2% R/S vs 65.5% l/d illustrates that detection is necessary but not sufficient for prediction.
+**6.1 Do Results Match Theory?** Walk through each condition's prediction vs outcome. Discuss the distinction between chirality *detection* (R/S classification — can the model tell enantiomers apart?) and chirality-sensitive *property prediction* (enantiomer docking ranking — can it use chirality information to predict which enantiomer binds better?). SphereNet's 98.2% R/S vs 65.5% l/d (the closest published analogue to our docking split) illustrates that detection is necessary but not sufficient for prediction.
 
 **6.2 Limitations:**
 - CIP canonical ordering for Level 2: requires molecular graph structure, not purely geometric.

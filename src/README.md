@@ -31,10 +31,11 @@ because parity sensitivity is vacuous at body 2.
 - Device helper (MPS > CUDA > CPU), safe eigendecomp for MPS.
 - End-to-end smoke-tested on QM9 (1 epoch per config on Apple MPS).
 
-**Stubbed (raises `NotImplementedError`)**
-- `data.load_chiro_rs` — ChIRo R/S classification loader.
-- `data.load_chiro_optrot` — ChIRo optical-rotation regression loader.
-- There is no `run_chiro.py` yet; it will be added alongside these loaders.
+**Done (ChIRo)**
+- `data.load_chiro_rs` — R/S binary classification (target `RS_label_binary`).
+- `data.load_chiro_docking` — enantiomer-pair docking ranking
+  (target `top_score`, evaluated as pairwise ranking accuracy per Adams et al.).
+- `run_chiro.py` CLI mirroring `run_qm9.py` with `--task {rs, docking}`.
 
 ## Layout
 
@@ -47,9 +48,10 @@ src/
 ├── device.py            # get_device, eigh_safe, seed_everything
 ├── features.py          # pairwise_distance, signed volume + CIP, covariance LRF
 ├── models.py            # DistanceLayer / SignedVolumeLayer / LRFLayer + MPNNModel
-├── data.py              # QM9 loader + transforms (ChIRo stubbed)
+├── data.py              # QM9 + ChIRo (R/S, docking) loaders + transforms
 ├── train.py             # train/eval loops, metrics, run_experiment, MODEL_CONFIGS
 ├── run_qm9.py           # entry point for QM9 experiments
+├── run_chiro.py         # entry point for ChIRo R/S + docking experiments
 └── test_features.py     # invariance sanity checks
 ```
 
@@ -90,42 +92,41 @@ the script picks MPS (MacBook) > CUDA > CPU.
 
 QM9 downloads automatically on first run via PyG into `src/data/QM9/`.
 
-## ChIRo datasets (not yet wired up)
+## Run ChIRo (R/S + docking)
 
-Adams et al. (2022) publish the R/S and optical-rotation splits used in the
-report's primary experiments. Instructions for when you turn the stubs in
-`data.py` into real loaders:
+The Adams et al. (2022) pickled splits must be placed directly in
+`src/data/ChiRo/` with their original filenames (starting with
+`train_RS_classification_enantiomers_MOL_...`,
+`validation_RS_classification_enantiomers_MOL_...`,
+`test_RS_classification_enantiomers_MOL_...`, and the corresponding
+`*_small_enantiomers_stable_full_screen_docking_MOL_margin3_*.pkl` files).
+Processed PyG caches are written to `src/data/ChiRo/processed/{rs,docking}/`.
 
-1. Download the split files from the canonical Figshare link in the paper:
-   **https://figshare.com/s/e23be65a884ce7fc8543**
+```bash
+cd src
 
-   This contains the contrastive-learning, R/S classification, and
-   enantiomer-docking splits. Optical rotation data is **not** provided —
-   it must be extracted from Reaxys (see appendix of Adams et al., 2022).
+# R/S binary classification (BCE loss, ROC-AUC + accuracy)
+uv run python run_chiro.py --task rs --config body_4_parity_on --seed 0 --epochs 50
 
-2. Drop the archive's contents into a directory at `src/data/ChIRo/` so
-   that the layout mirrors the upstream repo's expectation of
-   `final_data_splits/`:
+# Enantiomer docking (MSE loss on z-scored top_score,
+# pairwise ranking accuracy per Adams et al.)
+uv run python run_chiro.py --task docking --config body_n_parity_on --seed 0 --epochs 50
+```
 
-   ```
-   src/data/ChIRo/final_data_splits/
-       <R/S splits>
-       <optrot splits, once you have them>
-   ```
+`--max-per-split` subsamples each split (default 5000; `-1` for all). For
+docking, subsampling happens at the enantiomer-pair level so both members
+of every retained pair survive (required for ranking evaluation).
+Optical-rotation data is not included: it must be extracted from Reaxys
+(see appendix of Adams et al., 2022) and is replaced here by the docking
+ranking task, which uses only publicly redistributable data.
 
-3. Reference implementation to port from (featurisation, splits, data
-   classes): **https://github.com/keiradams/ChIRo**.
-
-4. Replace the `raise NotImplementedError(...)` in `data.load_chiro_rs` /
-   `data.load_chiro_optrot` with real loaders that return the same
-   `(train_loader, val_loader, test_loader, mean, std)` tuple shape as
-   `load_qm9_split` (set `mean, std = 0.0, 1.0` for classification). The
-   existing `run_experiment(...)` already supports `task="classification"`
-   (BCE + ROC-AUC) and `task="optrot"` (MSE + MAE + sign accuracy), so no
-   changes needed on the training side.
-
-5. Add a thin `run_chiro.py` mirroring `run_qm9.py` (argparse --config
-   --seed --epochs --task {rs, optrot}).
+Featurisation is intentionally simpler than ChIRo's 52-dim atom / 14-dim
+bond encoding — see https://github.com/keiradams/ChIRo for the
+reference — since the experiments in this report only compare our five
+conditions against each other, not against external baselines. Node
+features are an 11-dim atomic-number one-hot over
+`[C, H, N, O, F, P, S, Cl, Br, I, Other]`; edge features are a 4-dim
+bond-type one-hot over `[SINGLE, DOUBLE, TRIPLE, AROMATIC]`.
 
 ## Notes
 

@@ -4,3 +4,18 @@
 description.md
 
 .DS_Store
+
+# Python
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Virtualenvs
+src/.venv/
+.venv/
+
+# Datasets and processed caches (too big for GitHub; data fetched separately)
+src/data/
+
+# Per-run outputs
+src/results_*.csv

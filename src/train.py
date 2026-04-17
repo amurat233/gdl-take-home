@@ -16,6 +16,7 @@ import numpy as np
 import torch
 from torch import nn
 from torch.utils.data import DataLoader as _DataLoader
+from tqdm.auto import tqdm
 
 from device import seed_everything
 from models import DistanceLayer, LRFLayer, MPNNModel, SignedVolumeLayer
@@ -68,7 +69,7 @@ def ranking_accuracy(
     sum_pred: dict[tuple[int, int], float] = defaultdict(float)
     sum_true: dict[tuple[int, int], float] = defaultdict(float)
     n_seen: dict[tuple[int, int], int] = defaultdict(int)
-    for data in loader:
+    for data in tqdm(loader, desc="rank-eval", leave=False, unit="batch"):
         data = data.to(device)
         p = model(data).detach().cpu()
         t = data.y.detach().cpu()
@@ -111,7 +112,8 @@ def train_epoch(
     model.train()
     total = 0.0
     n = 0
-    for data in loader:
+    pbar = tqdm(loader, desc="train", leave=False, unit="batch")
+    for data in pbar:
         data = data.to(device)
         optimizer.zero_grad()
         y_pred = model(data)
@@ -120,6 +122,7 @@ def train_epoch(
         optimizer.step()
         total += float(loss.item()) * int(data.num_graphs)
         n += int(data.num_graphs)
+        pbar.set_postfix(loss=f"{total / max(n, 1):.4f}")
     return total / max(n, 1)
 
 
@@ -133,7 +136,7 @@ def eval_epoch(
 ) -> float:
     model.eval()
     preds, trues = [], []
-    for data in loader:
+    for data in tqdm(loader, desc="eval", leave=False, unit="batch"):
         data = data.to(device)
         preds.append(model(data).detach().cpu())
         trues.append(data.y.detach().cpu())
@@ -253,7 +256,8 @@ def run_experiment(
         )
 
     t0 = time.time()
-    for epoch in range(1, n_epochs + 1):
+    epoch_bar = tqdm(range(1, n_epochs + 1), desc=f"{config}", unit="epoch")
+    for epoch in epoch_bar:
         train_loss = train_epoch(model, train_loader, optimizer, loss_fn, device)
         val_score = _eval(val_loader)
 
@@ -264,9 +268,12 @@ def run_experiment(
 
         scheduler.step(val_score)
         history.append((epoch, float(train_loss), float(val_score), float(test_at_best)))
+        epoch_bar.set_postfix(
+            train=f"{train_loss:.4f}", val=f"{val_score:.4f}", best=f"{best_val:.4f}"
+        )
         if epoch % log_every == 0 or epoch == n_epochs:
             lr = optimizer.param_groups[0]["lr"]
-            print(
+            tqdm.write(
                 f"  ep {epoch:03d} | lr {lr:.6f} | train {train_loss:.5f} | "
                 f"val {val_score:.5f} | test@best {test_at_best:.5f}"
             )

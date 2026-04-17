@@ -239,6 +239,10 @@ SIGN_FLIP_SIGNS: torch.Tensor = torch.tensor(
     dtype=torch.float32,
 )
 RIGHT_HANDED_MASK: torch.Tensor = SIGN_FLIP_SIGNS.prod(dim=1) > 0  # (8,) bool
+# Pre-sliced to avoid cross-device boolean indexing inside lrf_frames: with
+# SIGN_FLIP_SIGNS on MPS and a CPU mask, MPS silently falls back to CPU every
+# forward pass, which dominated the parity_on runtime.
+RIGHT_HANDED_SIGNS: torch.Tensor = SIGN_FLIP_SIGNS[RIGHT_HANDED_MASK]  # (4, 3)
 
 
 def covariance_per_atom(pos: torch.Tensor, edge_index: torch.Tensor) -> torch.Tensor:
@@ -297,9 +301,8 @@ def lrf_frames(
     frame_valid = min_gap > eig_tol                  # (N,) bool
 
     # Select 4 or 8 sign patterns, broadcast to every atom.
-    signs = SIGN_FLIP_SIGNS.to(eigvecs.device).to(eigvecs.dtype)
-    if parity_sensitive:
-        signs = signs[RIGHT_HANDED_MASK]             # (4, 3)
+    base_signs = RIGHT_HANDED_SIGNS if parity_sensitive else SIGN_FLIP_SIGNS
+    signs = base_signs.to(eigvecs.device).to(eigvecs.dtype)
 
     # eigvecs: (N, 3, 3) with columns = eigenvectors.
     # signs:   (K, 3); signs[k, a] flips column a of the k-th frame.

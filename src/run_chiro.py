@@ -5,6 +5,10 @@ Two tasks:
   --task rs       : R/S binary classification (BCE loss, ROC-AUC + accuracy)
   --task docking  : top_score regression (MSE loss, MAE in raw docking units)
 
+Requires the prepared data file to exist (see `prepare_data.py`):
+    uv run python prepare_data.py --dataset rs      --max-per-split 5000 --data-seed 0
+    uv run python prepare_data.py --dataset docking --max-per-split 5000 --data-seed 0
+
 Example:
     uv run python run_chiro.py --task rs --config body_4_parity_on --seed 0 --epochs 50
     uv run python run_chiro.py --task docking --config body_n_parity_on --seed 0 --epochs 50
@@ -17,7 +21,7 @@ from pathlib import Path
 
 import torch
 
-from data import load_chiro_docking, load_chiro_rs
+from data import default_prepared_path, load_prepared, make_loaders
 from device import get_device
 from train import MODEL_CONFIGS, eval_epoch, mae, roc_auc, accuracy, run_experiment
 
@@ -27,12 +31,12 @@ def main():
     parser.add_argument("--task", choices=["rs", "docking"], required=True)
     parser.add_argument("--config", choices=list(MODEL_CONFIGS), required=True,
                         help="One of: " + ", ".join(MODEL_CONFIGS))
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=0,
+                        help="Training seed (model init, DataLoader shuffle).")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch-size", type=int, default=32)
-    parser.add_argument("--max-per-split", type=int, default=5000,
-                        help="Subsample each split to this many rows (use -1 for all).")
-    parser.add_argument("--root", default="data/ChiRo")
+    parser.add_argument("--data-path", default=None,
+                        help="Prepared .pt file. Defaults to data/processed/<task>.pt.")
     parser.add_argument("--results-csv", default="results_chiro.csv")
     parser.add_argument("--cpu", action="store_true")
     args = parser.parse_args()
@@ -40,20 +44,20 @@ def main():
     device = get_device(prefer_mps=not args.cpu) if not args.cpu else torch.device("cpu")
     print(f"device = {device}")
 
-    max_per_split = None if args.max_per_split < 0 else args.max_per_split
+    data_path = Path(args.data_path) if args.data_path else default_prepared_path(args.task)
+    prepared = load_prepared(data_path)
+    train_loader, val_loader, test_loader = make_loaders(prepared, batch_size=args.batch_size)
+    mean, std = prepared["mean"], prepared["std"]
+    print(
+        f"loaded prepared data from {data_path}: "
+        f"sizes={prepared['sizes']} data_seed={prepared['data_seed']} "
+        f"max_per_split={prepared['max_per_split']}"
+    )
 
     if args.task == "rs":
-        train_loader, val_loader, test_loader, mean, std = load_chiro_rs(
-            root=args.root, batch_size=args.batch_size,
-            max_per_split=max_per_split, seed=args.seed,
-        )
         task = "classification"
         denorm_std = None
     else:
-        train_loader, val_loader, test_loader, mean, std = load_chiro_docking(
-            root=args.root, batch_size=args.batch_size,
-            max_per_split=max_per_split, seed=args.seed,
-        )
         task = "ranking"
         denorm_std = None
         print(f"docking target mean={mean:.4f} std={std:.4f} (z-scored for MSE)")
@@ -90,8 +94,9 @@ def main():
         "task": args.task,
         "config": result["config"],
         "seed": result["seed"],
+        "data_seed": prepared["data_seed"],
+        "max_per_split": prepared["max_per_split"],
         "epochs": args.epochs,
-        "max_per_split": args.max_per_split,
         "best_val": result["best_val"],
         "test_at_best": result["test_at_best"],
         **extras,

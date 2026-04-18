@@ -5,14 +5,18 @@ Python list. Designed for Colab: idempotent — re-running the same
 sweep skips rows already present in the results CSV, so a session
 disconnect just means re-running the cell.
 
+Requires prepared data files (run `prepare_data.py --all` first).
+
 Output schemas (compatible with run_qm9.py / run_chiro.py):
-  results_qm9.csv  : config, seed, target, epochs, best_val_mae, test_mae, n_params
-  results_chiro.csv: task, config, seed, epochs, max_per_split,
+  results_qm9.csv  : config, seed, data_seed, target, epochs,
+                     best_val_mae, test_mae, n_params
+  results_chiro.csv: task, config, seed, data_seed, max_per_split, epochs,
                      best_val, test_at_best, test_acc, test_auc, n_params
 
 Each experiment dict requires `task` ('qm9' | 'rs' | 'docking') and
-`config` (one of MODEL_CONFIGS); the other keys default to the same
-values the standalone CLIs use.
+`config` (one of MODEL_CONFIGS). Optional `data_path` overrides the default
+prepared-file location for that task (defaults to
+`data/processed/{rs,docking,qm9_target<N>}.pt`).
 """
 from __future__ import annotations
 
@@ -22,21 +26,24 @@ from typing import Iterable
 
 import torch
 
-from data import load_chiro_docking, load_chiro_rs, load_qm9_split
+from data import default_prepared_path, load_prepared, make_loaders
 from device import get_device
 from train import MODEL_CONFIGS, accuracy, roc_auc, run_experiment
 
 
-_QM9_DEFAULTS = dict(seed=0, epochs=100, target=0, batch_size=32)
-_CHIRO_DEFAULTS = dict(seed=0, epochs=50, max_per_split=5000, batch_size=32)
+_QM9_DEFAULTS = dict(seed=0, epochs=100, target=0, batch_size=32, data_path=None)
+_CHIRO_DEFAULTS = dict(seed=0, epochs=50, batch_size=32, data_path=None)
 
-_QM9_FIELDS = ["config", "seed", "target", "epochs",
+_QM9_FIELDS = ["config", "seed", "data_seed", "target", "epochs",
                "best_val_mae", "test_mae", "n_params"]
-_CHIRO_FIELDS = ["task", "config", "seed", "epochs", "max_per_split",
+_CHIRO_FIELDS = ["task", "config", "seed", "data_seed", "max_per_split", "epochs",
                  "best_val", "test_at_best", "test_acc", "test_auc", "n_params"]
 
+# Resume key: what identifies a unique training run. data_seed / max_per_split
+# are properties of the prepared file, not the spec, so they aren't part of
+# the key — change the prepared file and you should delete rows yourself.
 _QM9_KEY_COLS = ["config", "seed", "target", "epochs"]
-_CHIRO_KEY_COLS = ["task", "config", "seed", "epochs", "max_per_split"]
+_CHIRO_KEY_COLS = ["task", "config", "seed", "epochs"]
 
 
 # ---------------------------------------------------------------------------
@@ -99,14 +106,17 @@ def _append_row(path: Path, row: dict, fieldnames: list[str]) -> None:
 # Per-task runners
 # ---------------------------------------------------------------------------
 
-def _run_qm9(spec: dict, root: str, device: torch.device, csv_path: Path) -> None:
-    train_loader, val_loader, test_loader, mean, std = load_qm9_split(
-        root=root,
-        target_idx=spec["target"],
-        batch_size=spec["batch_size"],
-        seed=spec["seed"],
+def _run_qm9(spec: dict, device: torch.device, csv_path: Path) -> None:
+    data_path = Path(spec["data_path"]) if spec.get("data_path") else default_prepared_path(
+        "qm9", target=spec["target"]
     )
-    print(f"  QM9 target={spec['target']} mean={mean:.4f} std={std:.4f}")
+    prepared = load_prepared(data_path)
+    train_loader, val_loader, test_loader = make_loaders(prepared, batch_size=spec["batch_size"])
+    mean, std = prepared["mean"], prepared["std"]
+    print(
+        f"  loaded QM9 target={prepared['target']} sizes={prepared['sizes']} "
+        f"data_seed={prepared['data_seed']} mean={mean:.4f} std={std:.4f}"
+    )
     result = run_experiment(
         config=spec["config"],
         loaders=(train_loader, val_loader, test_loader),
@@ -119,7 +129,8 @@ def _run_qm9(spec: dict, root: str, device: torch.device, csv_path: Path) -> Non
     _append_row(csv_path, {
         "config": result["config"],
         "seed": result["seed"],
-        "target": spec["target"],
+        "data_seed": prepared["data_seed"],
+        "target": prepared["target"],
         "epochs": spec["epochs"],
         "best_val_mae": result["best_val"],
         "test_mae": result["test_at_best"],
@@ -127,21 +138,16 @@ def _run_qm9(spec: dict, root: str, device: torch.device, csv_path: Path) -> Non
     }, _QM9_FIELDS)
 
 
-def _run_chiro(spec: dict, root: str, device: torch.device, csv_path: Path) -> None:
-    max_per_split = None if spec["max_per_split"] < 0 else spec["max_per_split"]
-    if spec["task"] == "rs":
-        loaders = load_chiro_rs(
-            root=root, batch_size=spec["batch_size"],
-            max_per_split=max_per_split, seed=spec["seed"],
-        )
-        task = "classification"
-    else:
-        loaders = load_chiro_docking(
-            root=root, batch_size=spec["batch_size"],
-            max_per_split=max_per_split, seed=spec["seed"],
-        )
-        task = "ranking"
-    train_loader, val_loader, test_loader, mean, std = loaders
+def _run_chiro(spec: dict, device: torch.device, csv_path: Path) -> None:
+    data_path = Path(spec["data_path"]) if spec.get("data_path") else default_prepared_path(spec["task"])
+    prepared = load_prepared(data_path)
+    train_loader, val_loader, test_loader = make_loaders(prepared, batch_size=spec["batch_size"])
+    mean, std = prepared["mean"], prepared["std"]
+    task = "classification" if spec["task"] == "rs" else "ranking"
+    print(
+        f"  loaded {spec['task']} from {data_path}: sizes={prepared['sizes']} "
+        f"data_seed={prepared['data_seed']} max_per_split={prepared['max_per_split']}"
+    )
     if spec["task"] == "docking":
         print(f"  docking mean={mean:.4f} std={std:.4f} (z-scored)")
 
@@ -176,8 +182,9 @@ def _run_chiro(spec: dict, root: str, device: torch.device, csv_path: Path) -> N
         "task": spec["task"],
         "config": result["config"],
         "seed": result["seed"],
+        "data_seed": prepared["data_seed"],
+        "max_per_split": prepared["max_per_split"],
         "epochs": spec["epochs"],
-        "max_per_split": spec["max_per_split"],
         "best_val": result["best_val"],
         "test_at_best": result["test_at_best"],
         "test_acc": test_acc,
@@ -194,8 +201,6 @@ def run_sweep(
     experiments: Iterable[dict],
     *,
     results_dir: str | Path = ".",
-    qm9_root: str | Path = "data/QM9",
-    chiro_root: str | Path = "data/ChiRo",
     device: torch.device | None = None,
     cpu: bool = False,
 ) -> None:
@@ -207,15 +212,18 @@ def run_sweep(
 
     Optional keys (defaulted per task):
         seed, epochs, batch_size,
-        target        (QM9 only; QM9 column index, default 0 = mu),
-        max_per_split (ChIRo only; -1 for all rows).
+        target    (QM9 only; QM9 column index, default 0 = mu),
+        data_path (path to the prepared .pt file; defaults to
+                   data/processed/{rs,docking,qm9_target<N>}.pt).
+
+    Prepared files must exist — run `prepare_data.py --all` first. Each
+    prepared file carries its own `data_seed` / `max_per_split` metadata,
+    which is logged into the CSV rows.
 
     Args:
         experiments: iterable of spec dicts.
         results_dir: where results_qm9.csv / results_chiro.csv live. On
             Colab, point this at a Drive folder so rows survive disconnects.
-        qm9_root: data dir for PyG's QM9 (auto-downloads on first use).
-        chiro_root: data dir holding the Adams et al. (2022) pickled splits.
         device: explicit torch.device, or None to auto-pick MPS/CUDA/CPU.
         cpu: force CPU (overrides device).
     """
@@ -250,9 +258,9 @@ def run_sweep(
 
         print(f"\n=== {tag} ===")
         if spec["task"] == "qm9":
-            _run_qm9(spec, str(qm9_root), device, qm9_csv)
+            _run_qm9(spec, device, qm9_csv)
         else:
-            _run_chiro(spec, str(chiro_root), device, chiro_csv)
+            _run_chiro(spec, device, chiro_csv)
         done.add(key)
         n_run += 1
 
@@ -276,15 +284,16 @@ def grid(task: str, configs: Iterable[str], seeds: Iterable[int],
 #
 # Per Section 4.4: 5 configs (all of MODEL_CONFIGS) x 3 seeds x 3 tasks.
 # QM9 = 100 epochs on target 0 (dipole moment mu); ChIRo R/S and docking
-# = 50 epochs with max_per_split = 5000. Total = 45 experiments.
+# = 50 epochs. data_seed / max_per_split live in the prepared files written
+# by `prepare_data.py`, not here. Total = 45 experiments.
 
 REPORT_CONFIGS = list(MODEL_CONFIGS)
 REPORT_SEEDS = [0, 1, 2]
 
 REPORT_EXPERIMENTS: list[dict] = (
     grid("qm9",     REPORT_CONFIGS, REPORT_SEEDS, epochs=100, target=0)
-    + grid("rs",      REPORT_CONFIGS, REPORT_SEEDS, epochs=50,  max_per_split=5000)
-    + grid("docking", REPORT_CONFIGS, REPORT_SEEDS, epochs=50,  max_per_split=5000)
+    + grid("rs",      REPORT_CONFIGS, REPORT_SEEDS, epochs=50)
+    + grid("docking", REPORT_CONFIGS, REPORT_SEEDS, epochs=50)
 )
 
 
@@ -293,13 +302,13 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(
         description="Run every experiment defined in report.md (45 runs total). "
-                    "Resumable: re-running skips rows already in results_*.csv."
+                    "Requires prepared data files (run `prepare_data.py --all` "
+                    "first). Resumable: re-running skips rows already in "
+                    "results_*.csv."
     )
     parser.add_argument("--results-dir", default=".",
                         help="Directory for results_qm9.csv / results_chiro.csv "
                              "(point at Google Drive on Colab).")
-    parser.add_argument("--qm9-root", default="data/QM9")
-    parser.add_argument("--chiro-root", default="data/ChiRo")
     parser.add_argument("--cpu", action="store_true", help="Force CPU.")
     args = parser.parse_args()
 
@@ -308,7 +317,5 @@ if __name__ == "__main__":
     run_sweep(
         REPORT_EXPERIMENTS,
         results_dir=args.results_dir,
-        qm9_root=args.qm9_root,
-        chiro_root=args.chiro_root,
         cpu=args.cpu,
     )

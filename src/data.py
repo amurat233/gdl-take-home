@@ -1,14 +1,36 @@
 """Dataset loaders and transforms.
 
+Prepared-file convention (shared by QM9 and the two ChIRo tasks):
+
+  One `torch.save`'d dict per prepared dataset, written by `prepare_data.py`.
+  Layout:
+
+      {
+          "name":          "rs" / "docking" / "qm9_target0" / ...,
+          "dataset":       "rs" | "docking" | "qm9",
+          "task":          "classification" | "ranking" | "regression",
+          "data_seed":     int,
+          "max_per_split": int | None,     # ChIRo only
+          "target":        int | None,     # QM9 only
+          "sizes":         {"train": N, "val": N, "test": N},
+          "mean":          float,
+          "std":           float,
+          "train":         [Data, ...],
+          "val":           [Data, ...],
+          "test":          [Data, ...],
+      }
+
+  Trainers call `load_prepared(path) -> dict` and `make_loaders(dict,
+  batch_size)` to consume it; prep-time knobs (`max_per_split`, `data_seed`)
+  are read from the dict for logging.
+
+Transforms:
+
   - SetTarget:      pick one scalar column out of QM9's 19-dim data.y.
   - PrecomputeChi:  run compute_cip_order + signed_volume_per_atom once per
                     sample and store as `data.chi` (N, 1). Storing at the node
                     level makes PyG batching trivial; cip_idx never leaves
                     the transform so we avoid manual node-index offsetting.
-  - load_qm9_split: 1k/1k/1k QM9 subset, covalent graph (no CompleteGraph),
-                    z-score normalised target.
-  - ChIRo loaders are stubbed (NotImplementedError) until the dataset is in
-    hand.
 """
 from __future__ import annotations
 
@@ -46,61 +68,6 @@ class PrecomputeChi(BaseTransform):
         cip_idx, mask = compute_cip_order(data)
         data.chi = signed_volume_per_atom(data.pos, cip_idx, mask).to(data.pos.dtype)
         return data
-
-
-def load_qm9_split(
-    root: str | Path = "data/QM9",
-    target_idx: int = 0,
-    train_size: int = 1000,
-    val_size: int = 1000,
-    test_size: int = 1000,
-    batch_size: int = 32,
-    seed: int = 0,
-    num_workers: int = 0,
-) -> tuple[DataLoader, DataLoader, DataLoader, float, float]:
-    """Load a 1k/1k/1k QM9 subset with z-score normalised target.
-
-    Covalent-only graph: QM9 ships with covalent edges (no CompleteGraph
-    transform applied, matching report Section 4.1).
-
-    Returns:
-        train_loader, val_loader, test_loader, mean, std.
-    """
-    root = str(Path(root).expanduser())
-    transform = Compose([SetTarget(target_idx), PrecomputeChi()])
-    dataset = QM9(root=root, transform=transform)
-
-    # Deterministic permutation.
-    g = torch.Generator().manual_seed(seed)
-    perm = torch.randperm(len(dataset), generator=g)
-    train_idx = perm[:train_size]
-    val_idx = perm[train_size : train_size + val_size]
-    test_idx = perm[train_size + val_size : train_size + val_size + test_size]
-
-    train_ds = dataset[train_idx]
-    val_ds = dataset[val_idx]
-    test_ds = dataset[test_idx]
-
-    # Z-score normalisation computed on the training split only.
-    ys = torch.stack([data.y for data in train_ds]).view(-1)
-    mean = float(ys.mean().item())
-    std = float(ys.std().item())
-
-    class Normalise(BaseTransform):
-        def forward(self, data: Data) -> Data:
-            data.y = (data.y - mean) / std
-            return data
-
-    norm = Normalise()
-    train_ds.transform = Compose([transform, norm])  # type: ignore[attr-defined]
-    val_ds.transform = Compose([transform, norm])    # type: ignore[attr-defined]
-    test_ds.transform = Compose([transform, norm])   # type: ignore[attr-defined]
-
-    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, num_workers=num_workers)
-    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers)
-    test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers)
-
-    return train_loader, val_loader, test_loader, mean, std
 
 
 # ---------------------------------------------------------------------------
@@ -176,12 +143,11 @@ def _mol_to_data(mol, y: torch.Tensor) -> Data | None:
 def _process_chiro_split(
     pickle_path: Path,
     target_col: str,
-    cache_path: Path,
     max_rows: int | None,
     seed: int,
     pair_subsample: bool = False,
 ) -> list[Data]:
-    """Load a ChIRo pickle split, convert to PyG Data list, cache to disk.
+    """Load a ChIRo pickle split, convert to PyG Data list.
 
     Subsampling is deterministic (seeded). When pair_subsample=True (docking),
     we sample at the SMILES_nostereo (enantiomer-pair) level so that both
@@ -192,9 +158,6 @@ def _process_chiro_split(
     stereo_id (0 or 1 within a pair, based on the order the two stereo IDs
     appear in the split), enabling ranking-accuracy evaluation.
     """
-    if cache_path.exists():
-        return torch.load(cache_path, weights_only=False)
-
     with pickle_path.open("rb") as f:
         df = pickle.load(f)
 
@@ -230,51 +193,7 @@ def _process_chiro_split(
         d.stereo_id = torch.tensor([stereo_map[row["ID"]]], dtype=torch.long)
         out.append(d)
 
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(out, cache_path)
     return out
-
-
-def _chiro_loaders(
-    splits: dict[str, Path],
-    target_col: str,
-    cache_dir: Path,
-    batch_size: int,
-    max_per_split: int | None,
-    seed: int,
-    num_workers: int,
-    normalise: bool,
-) -> tuple[DataLoader, DataLoader, DataLoader, float, float]:
-    pair_sub = target_col == "top_score"
-    train_ds = _process_chiro_split(
-        splits["train"], target_col, cache_dir / f"train_{target_col}.pt",
-        max_per_split, seed, pair_subsample=pair_sub,
-    )
-    val_ds = _process_chiro_split(
-        splits["val"], target_col, cache_dir / f"val_{target_col}.pt",
-        max_per_split, seed, pair_subsample=pair_sub,
-    )
-    test_ds = _process_chiro_split(
-        splits["test"], target_col, cache_dir / f"test_{target_col}.pt",
-        max_per_split, seed, pair_subsample=pair_sub,
-    )
-
-    mean, std = 0.0, 1.0
-    if normalise:
-        ys = torch.cat([d.y for d in train_ds]).view(-1)
-        mean = float(ys.mean().item())
-        std = float(ys.std().item()) or 1.0
-        for ds in (train_ds, val_ds, test_ds):
-            for d in ds:
-                d.y = (d.y - mean) / std
-
-    for d in train_ds + val_ds + test_ds:
-        d.y = d.y.view(-1)
-
-    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, num_workers=num_workers)
-    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers)
-    test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers)
-    return train_loader, val_loader, test_loader, mean, std
 
 
 _RS_FILES = {
@@ -289,49 +208,178 @@ _DOCK_FILES = {
     "test":  "test_small_enantiomers_stable_full_screen_docking_MOL_margin3_50571_10368_5184.pkl",
 }
 
+_TASK_SPEC = {
+    "rs":      {"files": _RS_FILES,   "target": "RS_label_binary", "normalise": False, "pair": False},
+    "docking": {"files": _DOCK_FILES, "target": "top_score",        "normalise": True,  "pair": True},
+}
 
-def load_chiro_rs(
-    root: str | Path = "data/ChiRo",
-    batch_size: int = 32,
-    max_per_split: int | None = 5000,
-    seed: int = 0,
-    num_workers: int = 0,
-) -> tuple[DataLoader, DataLoader, DataLoader, float, float]:
-    """R/S binary classification on ChIRo enantiomer split.
 
-    Target = `RS_label_binary` (0 / 1). mean/std returned for signature
-    parity with load_qm9_split; no normalisation applied (mean=0, std=1).
-    Default `max_per_split=5000` subsamples the (very large) splits for
-    tractable runs; pass None to use all available rows.
+PROCESSED_DIR_DEFAULT = Path("data/processed")
+
+
+def default_prepared_path(
+    dataset: str,
+    target: int | None = None,
+    processed_dir: str | Path = PROCESSED_DIR_DEFAULT,
+) -> Path:
+    """Canonical path for a prepared dataset file.
+
+    rs/docking:  <processed_dir>/{dataset}.pt
+    qm9:         <processed_dir>/qm9_target{N}.pt   (N = target index)
     """
-    root = Path(root).expanduser()
-    splits = {k: root / v for k, v in _RS_FILES.items()}
-    cache = root / "processed" / "rs"
-    return _chiro_loaders(
-        splits, target_col="RS_label_binary", cache_dir=cache,
-        batch_size=batch_size, max_per_split=max_per_split, seed=seed,
-        num_workers=num_workers, normalise=False,
+    processed_dir = Path(processed_dir).expanduser()
+    if dataset == "qm9":
+        if target is None:
+            raise ValueError("qm9 requires a target index")
+        return processed_dir / f"qm9_target{target}.pt"
+    if dataset in ("rs", "docking"):
+        return processed_dir / f"{dataset}.pt"
+    raise ValueError(f"unknown dataset {dataset!r}; expected rs, docking, or qm9")
+
+
+def load_prepared(path: str | Path) -> dict:
+    """Load a prepared-dataset file. Raises FileNotFoundError with a hint."""
+    path = Path(path).expanduser()
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Prepared data not found at {path}.\n"
+            "Run prepare_data.py first, e.g.:\n"
+            "  uv run python prepare_data.py --all\n"
+            "or prepare a single dataset, e.g.:\n"
+            "  uv run python prepare_data.py --dataset rs --max-per-split 5000 --data-seed 0"
+        )
+    return torch.load(path, weights_only=False)
+
+
+def make_loaders(
+    prepared: dict,
+    batch_size: int = 32,
+    num_workers: int = 0,
+) -> tuple[DataLoader, DataLoader, DataLoader]:
+    """Build (train, val, test) DataLoaders from a prepared-dataset dict."""
+    return (
+        DataLoader(prepared["train"], batch_size=batch_size, shuffle=True,  num_workers=num_workers),
+        DataLoader(prepared["val"],   batch_size=batch_size, shuffle=False, num_workers=num_workers),
+        DataLoader(prepared["test"],  batch_size=batch_size, shuffle=False, num_workers=num_workers),
     )
 
 
-def load_chiro_docking(
-    root: str | Path = "data/ChiRo",
-    batch_size: int = 32,
-    max_per_split: int | None = 5000,
-    seed: int = 0,
-    num_workers: int = 0,
-) -> tuple[DataLoader, DataLoader, DataLoader, float, float]:
-    """Enantiomer docking-score regression on ChIRo small-screen split.
+# ---------------------------------------------------------------------------
+# Prepare (writers)
+# ---------------------------------------------------------------------------
 
-    Target = `top_score` (docking score, float). Z-score normalised using
-    train-split statistics; returned (mean, std) lets the trainer
-    de-normalise MAE back into the original docking-score units.
+def prepare_chiro(
+    dataset: str,
+    out_path: str | Path | None = None,
+    raw_root: str | Path = "data/ChiRo",
+    processed_dir: str | Path = PROCESSED_DIR_DEFAULT,
+    max_per_split: int | None = 5000,
+    data_seed: int = 0,
+    force: bool = False,
+) -> Path:
+    """Write a prepared `.pt` file for one ChIRo task (rs or docking).
+
+    Combined dict schema documented at the top of this module. Docking data
+    is z-score normalised at prep time using train statistics.
     """
-    root = Path(root).expanduser()
-    splits = {k: root / v for k, v in _DOCK_FILES.items()}
-    cache = root / "processed" / "docking"
-    return _chiro_loaders(
-        splits, target_col="top_score", cache_dir=cache,
-        batch_size=batch_size, max_per_split=max_per_split, seed=seed,
-        num_workers=num_workers, normalise=True,
-    )
+    if dataset not in _TASK_SPEC:
+        raise ValueError(f"unknown ChIRo task {dataset!r}; expected rs or docking")
+
+    out_path = Path(out_path).expanduser() if out_path else default_prepared_path(dataset, processed_dir=processed_dir)
+    if out_path.exists() and not force:
+        return out_path
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    spec = _TASK_SPEC[dataset]
+    raw_root = Path(raw_root).expanduser()
+    splits: dict[str, list[Data]] = {}
+    for split in ("train", "val", "test"):
+        splits[split] = _process_chiro_split(
+            pickle_path=raw_root / spec["files"][split],
+            target_col=spec["target"],
+            max_rows=max_per_split,
+            seed=data_seed,
+            pair_subsample=spec["pair"],
+        )
+
+    mean, std = 0.0, 1.0
+    if spec["normalise"]:
+        ys = torch.cat([d.y for d in splits["train"]]).view(-1)
+        mean = float(ys.mean().item())
+        std = float(ys.std().item()) or 1.0
+        for split_name in splits:
+            for d in splits[split_name]:
+                d.y = (d.y - mean) / std
+
+    for split_name in splits:
+        for d in splits[split_name]:
+            d.y = d.y.view(-1)
+
+    task_name = "classification" if dataset == "rs" else "ranking"
+    prepared = {
+        "name":          out_path.stem,
+        "dataset":       dataset,
+        "task":          task_name,
+        "data_seed":     data_seed,
+        "max_per_split": max_per_split,
+        "target":        None,
+        "sizes":         {s: len(splits[s]) for s in ("train", "val", "test")},
+        "mean":          mean,
+        "std":           std,
+        **splits,
+    }
+    torch.save(prepared, out_path)
+    return out_path
+
+
+def prepare_qm9(
+    out_path: str | Path | None = None,
+    raw_root: str | Path = "data/QM9",
+    processed_dir: str | Path = PROCESSED_DIR_DEFAULT,
+    target: int = 0,
+    train_size: int = 1000,
+    val_size: int = 1000,
+    test_size: int = 1000,
+    data_seed: int = 0,
+    force: bool = False,
+) -> Path:
+    """Write a prepared `.pt` file for a QM9 target (z-score normalised)."""
+    out_path = Path(out_path).expanduser() if out_path else default_prepared_path("qm9", target=target, processed_dir=processed_dir)
+    if out_path.exists() and not force:
+        return out_path
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    transform = Compose([SetTarget(target), PrecomputeChi()])
+    dataset = QM9(root=str(Path(raw_root).expanduser()), transform=transform)
+    gen = torch.Generator().manual_seed(data_seed)
+    perm = torch.randperm(len(dataset), generator=gen).tolist()
+    idx = {
+        "train": perm[:train_size],
+        "val":   perm[train_size : train_size + val_size],
+        "test":  perm[train_size + val_size : train_size + val_size + test_size],
+    }
+    # Materialise — dataset[i] applies the transform, so splits are plain
+    # Data lists ready for torch.save. No transform to re-apply at load time.
+    splits: dict[str, list[Data]] = {s: [dataset[i] for i in idx[s]] for s in idx}
+
+    ys = torch.stack([d.y for d in splits["train"]]).view(-1)
+    mean = float(ys.mean().item())
+    std = float(ys.std().item()) or 1.0
+    for split_name in splits:
+        for d in splits[split_name]:
+            d.y = (d.y - mean) / std
+
+    prepared = {
+        "name":          out_path.stem,
+        "dataset":       "qm9",
+        "task":          "regression",
+        "data_seed":     data_seed,
+        "max_per_split": None,
+        "target":        target,
+        "sizes":         {s: len(splits[s]) for s in ("train", "val", "test")},
+        "mean":          mean,
+        "std":           std,
+        **splits,
+    }
+    torch.save(prepared, out_path)
+    return out_path

@@ -103,12 +103,12 @@ cd src
 
 # Prepare everything with defaults (rs + docking with max_per_split=5000,
 # qm9 target 0 with 1k/1k/1k splits, data_seed=0):
-uv run python prepare_data.py --all
+uv run prepare_data.py --all
 
 # Or prepare a single dataset with custom knobs:
-uv run python prepare_data.py --dataset rs      --max-per-split 5000 --data-seed 0
-uv run python prepare_data.py --dataset docking --max-per-split 5000 --data-seed 0
-uv run python prepare_data.py --dataset qm9     --target 0           --data-seed 0
+uv run prepare_data.py --dataset rs      --max-per-split 5000 --data-seed 0
+uv run prepare_data.py --dataset docking --max-per-split 5000 --data-seed 0
+uv run prepare_data.py --dataset qm9     --target 0           --data-seed 0
 ```
 
 `--max-per-split` subsamples each ChIRo split (default 5000; pass `-1`
@@ -126,17 +126,17 @@ cd src
 # Invariance sanity tests for the geometric features
 uv run pytest test_features.py
 # (or directly)
-uv run python test_features.py
+uv run test_features.py
 
 # 2-epoch smoke test on QM9 dipole moment with the distance baseline
-uv run python run_qm9.py --config body_2_parity_off --seed 0 --epochs 2
+uv run run_qm9.py --config body_2_parity_off --seed 0 --epochs 2
 
 # Full 100-epoch run
-uv run python run_qm9.py --config body_n_parity_on --seed 0
+uv run run_qm9.py --config body_n_parity_on --seed 0
 
 # All five configs, single seed:
 for cfg in body_2_parity_off body_4_parity_on body_4_parity_off body_n_parity_off body_n_parity_on; do
-  uv run python run_qm9.py --config "$cfg" --seed 0
+  uv run run_qm9.py --config "$cfg" --seed 0
 done
 ```
 
@@ -150,11 +150,11 @@ location with `--data-path PATH`.
 cd src
 
 # R/S binary classification (BCE loss, ROC-AUC + accuracy)
-uv run python run_chiro.py --task rs --config body_4_parity_on --seed 0 --epochs 50
+uv run run_chiro.py --task rs --config body_4_parity_on --seed 0 --epochs 50
 
 # Enantiomer docking (MSE loss on z-scored top_score,
 # pairwise ranking accuracy per Adams et al.)
-uv run python run_chiro.py --task docking --config body_n_parity_on --seed 0 --epochs 50
+uv run run_chiro.py --task docking --config body_n_parity_on --seed 0 --epochs 50
 ```
 
 Results append to `results_chiro.csv`. `max_per_split` and `data_seed`
@@ -178,8 +178,8 @@ cell.
 
 ```bash
 cd src
-uv run python prepare_data.py --all          # once
-uv run python sweep.py --results-dir results # on Colab: point at a Drive folder
+uv run prepare_data.py --all          # once
+uv run sweep.py --results-dir results # on Colab: point at a Drive folder
 ```
 
 ## Notes

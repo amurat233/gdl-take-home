@@ -1,0 +1,381 @@
+\documentclass{article}
+
+
+% if you need to pass options to natbib, use, e.g.:
+%     \PassOptionsToPackage{numbers, compress}{natbib}
+% before loading neurips_2023
+
+\usepackage{amsmath}
+
+% ready for submission
+\usepackage[final]{neurips_2023}
+
+
+% to compile a preprint version, e.g., for submission to arXiv, add add the
+% [preprint] option:
+%     \usepackage[preprint]{neurips_2023}
+
+
+% to compile a camera-ready version, add the [final] option, e.g.:
+%     \usepackage[final]{neurips_2023}
+
+
+% to avoid loading the natbib package, add option nonatbib:
+%    \usepackage[nonatbib]{neurips_2023}
+
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{xcolor}         % colors
+\usepackage{natbib}
+\usepackage{graphicx}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+
+
+\title{Parity, Not Just Body Order: A Hierarchy of Geometric Features for Chirality-Sensitive Molecular Property Prediction}
+
+
+% The \author macro works with any number of authors. There are two commands
+% used to separate the names and addresses of multiple authors: \And and \AND.
+%
+% Using \And between authors leaves it to LaTeX to determine where to break the
+% lines. Using \AND forces a line break at that point. So, if LaTeX puts 3 of 4
+% authors names on the first line, and the last on the second line, try using
+% \AND instead of \And before the third author name.
+
+
+\author{%
+  A18332S1 Geometric Deep Learning \\
+  Candidate Number: 1072672 \\
+  % examples of more authors
+  % \And
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{email} \\
+  % \AND
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{email} \\
+  % \And
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{email} \\
+  % \And
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{email} \\
+}
+
+
+\begin{document}
+
+
+\maketitle
+
+
+\begin{abstract}
+  \textbf{TODO}
+\end{abstract}
+
+
+\section{Introduction}
+
+Over the last decade Graph Neural Networks (GNNs) have emerged as a powerful tool for molecular property prediction \citet{gilmer_neural_2017}. More recently the concept of Geometric GNNs have extended the idea by by directly encoding 3D atomic coordinates into the message-passing framework \citet{bronstein_geometric_2021}. The study of how to represent a molecule's 3D geometry faithfully and in a principled way is critical to the performance of these models on important prediction tasks: chemical properties such as molecular energy \citet{schutt_schnet_2018} depend not just on the connectivity of molecules but on their arrangement in space.
+
+Just as how \citet{xu_how_2019} developed a framework to classify the expressive powers of GNNs using the Weisfeiler-Lehman (WL) graph isomorphism test, \citet{joshi_expressive_2023} explore two classes of geometric GNNs within a Geometric WL framework: $\mathfrak{G}$-equivariant models and $\mathfrak{G}$-invariant models. Under the GWL framework, equivariant models are provably strictly more expressive than invariant ones (Theorem 8). Each class is further stratified by body order, with IGWL$(k)$ strictly more powerful than IGWL$(k-1)$ for $k \leq 5$ (Proposition 12). However, the GWL framework treats the symmetry group $\mathfrak{G}$ as a fixed choice, either $O(3)$ or $SO(3)$, and does not address what happens when the same geometric feature is analysed under different symmetry groups. We propose that this choice constitutes a complementary axis of expressivity: \textbf{parity sensitivity}.
+
+In particular we will be analysing models that are $SO(3)$-invariant but not $O(3)$ invariant. Under these conditions models are indifferent to rotations of the geometric graphs, but reflections of chiral molecules are represented differently. This matters for a wide array of properties that depend on which mirror image of a chiral molecule is being examined. The GWL framework does not currently distinguish between models that are able to represent this distinction and aren't, thus this work aims to:
+
+\begin{enumerate}
+    \item Define parity-sensitivity as an additional axis of expressivity within the GWL framework. We also use this definition to prove that no parity sensitive models exist with a body order of less than 4.
+
+    \item Embed a list of common geometric features (distance, tetrahedral volume, torsion angles, local reference frames) into a proposed taxonomy dividing features by body order and parity sensitivity, and offer proofs for the classifications of a subset of these features. We further classify previous work based on this taxonomy.
+
+    \item State theoretically and then confirm experimentally that a chirality blind n-body feature is unable to predict even simple chirality dependent tasks such as R/S classification, while parity-sensitive counterparts improve R/S classification by up to 38 percentage points on the same backbone.
+\end{enumerate}
+ 
+\section{Background and Related Work}
+ 
+\subsection{Geometric GNNs and Invariant Message Passing}
+
+Early work on using neural networks on 2D graphs was unified by \citet{gilmer_neural_2017} under the Message Passing Neural Network (MPNN) framework, which provided an abstract construction of neural networks which were invariant to graph isomorphisms and applied it to predicting the quantum mechanical properties of small organic molecules in QM9 \citep{ramakrishnan_quantum_2014}. These 2D GNNs were then expanded to utilise geometric features: information about the 3D arrangement of atoms within the molecule that aimed to preserve certain spatial invariances.
+
+Early geometric GNNs focused on interatomic distances \citep{schutt_schnet_2018, xie_crystal_2018}, before expanding to incorporate bond angles \citep{gasteiger_directional_2019}, and then dihedral volumes \citep{liu_interpretable_2022}. Each subsequent geometric feature provided more information about the spatial arrangement of atoms and was able to improve model performance. There was also a parallel thread of research that focused on equivariant, rather than invariant, so called "steerable" geometric features which propagated group actions between message passing layers. The field of study of group invariant and equivariant neural networks more broadly is called Geometric Deep Learning (GDL) and can be reasoned about using the methods established in \citet{bronstein_geometric_2021}. In order to characterise what exactly separated each of the aforementioned models, \citet{joshi_expressive_2023} created the GWL framework which characterises models by body order (the number of atoms used to formulate each message) and tensor order (rank of intermediate geometric representations) and established how these factors correspond with model expressivity.
+ 
+\subsection{Chirality in Geometric Deep Learning}
+
+\citet{pozdnyakov_completeness_2020} demonstrated a clear failure mode for a lot of the earlier geometric GNNs when it comes to molecular property prediction. By constructing pairs of atomic graphs that are mirror images of each other and share every 2- and 3-body density correlation (rotation- and permutation-invariant scalar summaries of $\nu$ atoms at a time) but could be separated by a dihedral volume they established that any models relying on features with body-order less than 4 were unable to distinguish enantiomer pairs of molecules. Our Theorem in Section~\ref{sec:parity_requires_high_body_proof} reaches the same lower bound by a complementary group-theoretic route, proving that the SO(3)- and O(3)-orbits of any ordered tuple of m $\leq$ 2 vectors coincide. Beyond tetrahedral volumes, \citet{liu_spherical_2022} incorporated signed torsion angles, and \citet{adams_learning_2021} added conformer isomorphism and established (invariance to internal bond rotations) and created benchmarks specifically to evaluate models on chirality-dependant tasks, which we use in this investigation.
+
+Although \citet{joshi_expressive_2023} do include SphereNet \citep{liu_spherical_2022} in their taxonomy, they include it in the same IGWL class of models as the 2- and 3-body models which have been shown to be deficient, we argue that this classification can be expanded, supported by the results from \citet{pozdnyakov_completeness_2020}.
+
+\section{Theory}
+
+\subsection{Parity as an Axis of Expressivity}
+
+The group $SO(3)$ consists of all proper rotations, these are orthogonal matrices $Q$ satisfying $Q^\top Q = I$ and $\det(Q) = 1$. The group $O(3)$ additionally includes improper rotations (reflections and rotoinversions), where $\det(Q) = \pm 1$. Since $SO(3) \subset O(3)$, every $O(3)$-invariant function is also $SO(3)$-invariant, but the converse does not hold.
+
+We define a feature $f$ as parity sensitive if it is $SO(3)$-invariant but not $O(3)$-invariant. Adopting standard terminology from chemistry, these types of features enable the model to distinguish between enantiomers of geometric graphs. Two geometric graphs are enantiomers of each other if they are related by an improper rotation but no proper rotation maps one to the other, i.e. they lie in the same $O(3)$orbit but different $SO(3)$orbits. In particular, for parity sensitivity we must have:
+
+\begin{itemize}
+    \item $SO(3)$invariance: $f(QX) = f(X)$ for all $Q$ with $\det(Q) = 1$
+    \item Not $O(3)$invariant: there exists some $Q$ with $\det(Q) = -1$ such that $f(QX) \neq f(X)$
+\end{itemize}
+
+One such example of geometric feature $f$ is a \textbf{pseudoscalar}, where for any $Q \in O(3)$:
+
+$$f(QX) = \det(Q) f(X)$$
+
+For proper rotations ($\det(Q) = 1$), $f$ is invariant, but for improper rotations ($\det(Q) = -1$), $f$ changes sign. A pseudoscalar is therefore a parity sensitive feature.
+
+Crucially, parity sensitivity is complementary to body order: a model can have high body-order features, it can even encode the full local neighbourhood geometry via covariance-based local reference frames, but still remain $O(3)$-invariant and therefore chirality-blind. Conversely, the signed tetrahedral volume, requires only 4-body information and is able to distinguish between enantiomers of the same molecule.
+
+Table \ref{tab:taxonomy} below summarises this two-dimensional taxonomy by giving examples of the types of features/models that fall within each category.
+
+\begin{table}[h]
+  \caption{Taxonomy of local geometric features by body order and parity class. Note there are no parity sensitive features that have a body order $<4$, this is proved in section \ref{sec:parity_requires_high_body_proof}.}
+  \label{tab:taxonomy}
+  \centering
+  \small
+  \begin{tabular}{p{2.8cm} p{4.5cm} p{5.2cm}}
+    \toprule
+    Body order & $O(3)$-invariant (parity-even) & $SO(3)$-invariant, not $O(3)$-invariant (parity-sensitive) \\
+    \midrule
+    \textbf{2-body} (pairs)
+      & Pairwise distance $\|r_{ij}\|$
+      & \textit{---} \\[4pt]
+    \textbf{3-body} (triples)
+      & Bond angle $\theta_{ijk} = \arccos(\hat{r}_{ij} \cdot \hat{r}_{ik})$
+      & \textit{---} \\[4pt]
+    \textbf{4-body} (quadruples)
+      & Unsigned dihedral angle; unsigned volume $|\det[\cdots]|$
+      & Signed tetrahedral volume $\chi = \det[r_1{-}r_4,\, r_2{-}r_4,\, r_3{-}r_4]$; oriented torsion angle \\[4pt]
+    \textbf{$\boldsymbol{n}$-body} (full neighbourhood)
+      & Frame-averaged covariance LRF (all $2^3 = 8$ sign-flip frames)
+      & Chiral frame-averaged covariance LRF (restricted to $4$ right-handed frames) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Here is the same table categorising previous work into this framework:
+
+\begin{table}[h]
+  \caption{Positioning of existing models by body order and parity class. Models propagating equivariant features (tensor order $> 0$) **between layers** fall outside this taxonomy into the GWL class, e.g. SEGNN \citep{brandstetter_geometric_2022}}
+  \label{tab:models}
+  \centering
+  \small
+  \begin{tabular}{p{2.8cm} p{4.5cm} p{5.2cm}}
+    \toprule
+    Body order & $O(3)$-invariant (parity-even) & $SO(3)$-invariant, not $O(3)$-invariant (parity-sensitive) \\
+    \midrule
+    \textbf{2-body}
+      & SchNet \citep{schutt_schnet_2018}, CGCNN \citep{xie_crystal_2018}
+      & --- \\[4pt]
+    \textbf{3-body}
+      & DimeNet \citep{gasteiger_directional_2019}
+      & --- \\[4pt]
+    \textbf{4-body}
+      & ---
+      & SphereNet \citep{liu_spherical_2022} (oriented torsion angles); ChiRo \citep{adams_learning_2021}; MolKGNN \citep{liu_interpretable_2022} (signed volumes) \\[4pt]
+    \textbf{$\boldsymbol{n}$-body}
+      & ---
+      & --- \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+ 
+\subsection{Level 1: Distances Are Chirality-Blind}
+
+Inspired by SchNet, we will use distance as a body-order 2 baseline to show that while increasing body-order may increase performance on predictions that don't depend on chirality, we should expect to see them perform equally poorly on tasks where chirality is critical.
+
+As $||Q(r_i-r_j)|| = ||r_i-r_j||$ for all orthogonal matrices $Q$, distance is an $O(3)$-invariant feature, which is unable to distinguish graph enantiomers. A direct consequence of this is that distance cannot be a parity sensitive feature.
+
+\subsection{No Parity-Sensitive Scalar Below 4-Body Order}
+\label{sec:parity_requires_high_body_proof}
+
+Using a geometric argument we show that parity-sensitive features require a body-order of at least 4.
+
+\begin{lemma}
+Let $\mathcal{V} \subseteq (\mathbb{R}^3)^m$ be a set of ordered $m$-tuples of vectors in $\mathbb{R}^3$. If $\mathcal{O}_{SO(3)}(V) = \mathcal{O}_{O(3)}(V)$ for every $V \in \mathcal{V}$, then no parity-sensitive function exists on $\mathcal{V}$.
+\end{lemma}
+
+\textbf{Proof} Let $f$ be $SO(3)$-invariant and let $Q \in O(3)$ with $\det(Q) = -1$. By hypothesis, there exists $R \in SO(3)$ such that $QV = RV$. Then $f(QV) = f(RV) = f(V)$, where the second equality follows from $SO(3)$-invariance. Since this holds for all $V \in \mathcal{V}$ and all improper $Q$, $f$ is $O(3)$-invariant.
+
+\hfill$\square$
+
+
+\begin{theorem}
+For $m \leq 2$ vectors in $\mathbb{R}^3$ (equivalently, body order $\leq 3$), the $SO(3)$-orbit and $O(3)$-orbit of every configuration coincide. Consequently, no parity-sensitive feature exists below 4-body order.
+\end{theorem}
+
+\textbf{Proof} Let $V = (v_1, \ldots, v_m)$ with $m \leq 2$, and let $Q \in O(3)$ with $\det(Q) = -1$. We construct $R \in SO(3)$ such that $Rv_i = Qv_i$ for all $i$.
+
+The vectors $v_1, \ldots, v_m$ span a subspace $W \subseteq \mathbb{R}^3$ of dimension $d \leq \min(m, 3) \leq 2$. Since $d \leq 2$, the orthogonal complement $W^\perp$ has dimension at least 1. Let $n \in W^\perp$ be a unit vector and define:
+$$R = Q \cdot H_n$$
+where $H_n = I - 2nn^\top$ is the Householder reflection through the plane orthogonal to $n$. Since $\det(Q) = -1$ and $\det(H_n) = -1$, we have $\det(R) = 1$, so $R \in SO(3)$. For any $v_i \in W$, since $n \in W^\perp$ we have $n^\top v_i = 0$, giving:
+$$H_n v_i = v_i - 2(n^\top v_i)n = v_i$$
+Hence $Rv_i = QH_n v_i = Qv_i$ for all $i$. This shows $QV \in \mathcal{O}_{SO(3)}(V)$, so the orbits coincide. The result then follows from the Lemma.
+
+\hfill$\square$
+
+For any $m \geq 3$, this construction no longer holds, and in fact we can find parity sensitive functions of body-order greater than 2.
+
+\subsection{Body-Order 4: Signed Volume Is Chirality-Sensitive}
+
+We define the signed volume function $\chi(v_1, v_2, v_3) = \det[v_1, v_2, v_3]$ where $v_1, v_2, v_3 \in \mathbb{R}^3$ (technically this is the signed volume of the parallelepiped defined by the vectors, but this is the same as the tetrahedral volume up to a constant factor of $\frac{1}{6}$). Given an ordered tuple of position vectors $(r_1, \ldots, r_4)$, where $r_4$ is the central atom, we define a body-order 4 function $f(r_1, \ldots, r_4) = \det[r_1 - r_4,\; r_2 - r_4,\; r_3 - r_4]$. 
+
+Since $f$ depends only on displacement vectors from $r_4$, it is invariant to global translations $r_i \mapsto r_i + t$. For rotational symmetry, let $V = [r_1 - r_4,\; r_2 - r_4,\; r_3 - r_4]$ denote the $3 \times 3$ matrix of column vectors. Under a rotation $Q$, each displacement transforms as $Q(r_i - r_4)$, so $V \mapsto QV$. Given that $\det(QV) = \det(Q)\det(V)$, we have that for all $Q \in SO(3)$, $\det(QV) = \det(V)$. 
+
+The same is clearly not true for $Q \in O(3) \setminus SO(3)$, as we may have $\det(Q) = -1$, giving $\det(QV) = -\det(V)$. Therefore, we have a function $f$ which is both SE(3)-invariant and \textbf{not} E(3)-invariant, implying parity sensitivity by definition.
+
+This immediately yields a separation result for enantiomers: if a molecule and its mirror image are related by a reflection $P \in O(3)$ with $\det(P) = -1$, then $f$ maps the original configuration to $+\det(V)$ and the reflected configuration to $-\det(V)$. Whenever $\det(V) \neq 0$ (i.e. the four atoms are not coplanar), the two enantiomers are mapped to distinct values, so $f$ provably distinguishes them.
+
+One caveat is that the parity-sensitivity of this function is dependent on having a deterministic ordering for the tuple of vectors, as swapping any two vectors $v_i, v_j$ negates the determinant. In order to establish an ordering for $(r_1, r_2, r_3)$ given central atom $r_4$, we use the Cahn–Ingold–Prelog (CIP) priority rules to order the neighbours in decreasing priority. When CIP cannot establish a strict total order over the neighbours — for instance, when two or more substituents are chemically identical or the node has fewer than 3 constituent neighbours — we set the signed volume feature to 0.
+
+For our non-parity aware baseline, we simply take the magnitude of the signed volume feature to destroy the negation effect of an improper rotation.
+
+\subsection{Frame Averaging over Local Reference Frames}
+\label{sec:n_body_frame}
+
+For our most expressive feature we use a Local Reference Frame (LRF) to encode full geometric information about our central atom. By taking averages of the encoded positions over different reference frames, we show that chirality sensitivity depends on which frames are included in the average and not just on the richness of the geometric information itself.
+
+Given a node $i$ in our graph with a set of neighbours $\mathcal{N}_i$, we define the $3 \times 3$ matrix $\Sigma_i = \frac{1}{|\mathcal{N}_i|} \sum_{j \in \mathcal{N}_i} r_{ij}\, r_{ij}^\top$, where $r_{ij} = r_j - r_i$, known as the covariance matrix. Since this only uses relative positions, it is invariant under global translations. By taking the eigenvectors of $\Sigma_i$, $\{e_1, e_2, e_3\}$ (in order of decreasing eigenvalue) as a basis we are able to create an LRF into which we can project our neighbours' positions: given a neighbour $j$ and an LRF defined by the eigenvector matrix $g=[ e_1;  e_2; e_3]$, $g^\top r_{ij}$ is the position of $j$ in the coordinate system defined by our LRF. However the eigenvectors are only defined up to sign: $e_k$ and $-e_k$ are both valid eigenvectors. This creates a $2^3 = 8$-fold sign ambiguity. Rather than resolving to a single LRF via an arbitrary sign convention, we follow the Frame Averaging (FA) approach of Puny et al. (2022) and define the set of all 8 sign-flip frames $\mathcal{F}_i = \{ g = [\alpha_1 e_1, \alpha_2 e_2, \alpha_3 e_3] \mid \alpha_k \in \{\pm 1\} \}$.
+
+Each frame is an $n$-body feature in the IGWL hierarchy, meaning we cannot achieve a more expressivity by increasing body-order further. We now show that having a maximal body-order is not sufficient for parity-sensitivity, by considering two sets of reference frames, one which produces a parity sensitive model and one which does not.
+
+The \textbf{parity-insensitive} variant averages over all 8 frames:
+$$m_{ij}^{\text{all}} = \frac{1}{8} \sum_{g \in \mathcal{F}_i} \psi\left(h_i,\ h_j,\ e_{ij},\ \|r_{ij}\|,\ g^\top r_{ij}\right).$$
+The \textbf{parity-sensitive} variant restricts to the 4 right-handed frames $\mathcal{F}_i^+ = \{ g \in \mathcal{F}_i \mid \det(g) = +1 \}$:
+$$m_{ij}^{\text{chiral}} = \frac{1}{4} \sum_{g \in \mathcal{F}_i^+} \psi\left(h_i,\ h_j,\ e_{ij},\ \|r_{ij}\|,\ g^\top r_{ij} \right).$$
+Under $Q \in O(3)$, each eigenvector transforms as $e_k$ maps to  $Qe_k$, so each frame is transformed using the map $g \mapsto Qg$. The projection becomes $(Qg)^\top(Qr_{ij}) = g^\top Q^\top Q\, r_{ij} = g^\top r_{ij}$, so the LRF projections themselves are unchanged regardless of $Q$. However, by considering how the set of frames over which we take our average changes under improper rotations we can determine if the message is parity sensitive.
+
+Under $Q \in O(3)$, we observe the following transformations $\Sigma_i \mapsto Q\Sigma_i Q^\top$, $e_k \mapsto Qe_k$ and $\mathcal{F}_i \mapsto Q\mathcal{F}_i$. The frame set is also rotated, but the bijection $g \leftrightarrow Qg$ pairs each original frame with a transformed frame through which the projection is identical: $(Qg)^\top(Qr_{ij}) = g^\top r_{ij}$, this equality holds because $Q^\top Q=I$. Since the parity-insensitive variant averages over all 8 sign-flip frames, and both the original and transformed molecules generate the same set of projected coordinates, the average is unchanged. The message $m_{ij}^{\text{all}}$ is therefore $E(3)$-invariant. The 8 frames comprise 4 right-handed ($\det(g)=+1$) and 4 left-handed ($\det(g)=-1$) orientations. Given this O(3) invariance we know that these messages are chirality-blind, despite its LRF projections encoding the full angular structure of the neighbourhood and being an n-body feature.
+
+For the parity-sensitive variant, the same bijection $g \leftrightarrow Qg$ applies, with $(Qg)^\top(Qr_{ij}) = g^\top r_{ij}$. Under a proper rotation $Q \in SO(3)$, $\det(Qg) = \det(g)$. This means that each frame in $\mathcal{F}_i^+$ is paired with a frame in our transformed set $Q\mathcal{F}_i^+$. So under the transformation $Q$ we end up taking an average over frames in $Q\mathcal{F}_i^+$ which due to the bijection has the same projections as frames in $\mathcal{F}_i^+$, so $m_{ij}^{\text{chiral}}$ is $SO(3)$-invariant. On the other hand, under an improper rotation $P$ with $\det(P) = -1$, $\det(Pg) = -\det(g)$, so the bijection maps right-handed frames to left-handed frames. The transformed molecule's right-handed frames $P\mathcal{F}_i^+$ correspond to the original molecule's left-handed frames $\mathcal{F}_i^-$, and any sufficiently expressive function $\psi$ (such as an MLP) will have a different average over $\mathcal{F}_i^-$ than over $\mathcal{F}_i^+$. The message $m_{ij}^{\text{chiral}}$ is therefore **not** $O(3)$-invariant, making this variant $SE(3)$-invariant and chirality-sensitive.
+
+Based on the IGWL framework both models fall into the same class, with the only difference being the set of reference frames over which we take our average, however we have now shown that one model is parity sensitive while the other one is not making them have distinct expressivity.
+
+One practical consideration: when $\Sigma_i$ has degenerate eigenvalues (e.g. in planar or linear neighbourhoods), the eigenvectors are ill-defined, meaning no LRF can be constructed. We fall back to distance-only messages for such atoms by setting all LRF embeddings to 0; this is rare in practice for organic molecules.
+ 
+\section{Methodology}
+ 
+\subsection{Shared Backbone}
+
+In order to isolate the effects of the geometric features from other architectural decisions, all experiments will use the \texttt{InvariantMPNNLayer} from Practical 4 of the GDL Course \citep{bronstein2026gdl}.
+
+The update rule at layer $\ell$ is:
+
+$$h_i^{(\ell+1)} = \phi\!\left(h_i^{(\ell)},\; \sum_{j \in \mathcal{N}_i} \psi\!\left(h_i^{(\ell)},\, h_j^{(\ell)},\, \mathbf{g}_{ij}\right)\right)$$
+
+where $\psi: \mathbb{R}^{2d + d_g} \to \mathbb{R}^d$ and $\phi: \mathbb{R}^{2d} \to \mathbb{R}^d$ are two-layer MLPs with BatchNorm and ReLU activations. 
+
+The geometric feature vector $\mathbf{g}_{ij} \in \mathbb{R}^{d_g}$ is the sole experimental variable; all other components ( such as MLP architectures, sum aggregation, residual connections, global mean-pool readout, and linear prediction head) remain fixed across conditions. Neighbourhoods $\mathcal{N}_i$ follow covalent bond topology. All models are IGWL-class as they have tensor order 0 and have no equivariant propagation between layers.
+
+Like in the practical, geometric features are recomputed from raw atomic positions at every layer, as opposed to just being treated the same as node features, ensuring chirality information is freshly injected rather than diluted by successive aggregations.
+ 
+\subsection{Geometric Feature}
+
+We instantiate five models with different geometric features spanning the body-order $\times$ parity taxonomy from Section \ref{sec:theory}. In every model our edge features (bond-type one-hot encodings) are concatenated with our geometric feature $\mathbf{g}_{ij}$.
+
+\textbf{2-body, parity-insensitive.} The geometric feature is the scalar interatomic distance:
+$$\mathbf{g}_{ij} = \left[\|r_{ij}\|\right] \in \mathbb{R}^1.$$
+
+\textbf{4-body, parity-sensitive.} For each atom $i$ with at where we were able to order the neighbours using CIP-ordering , we compute the signed volume $\chi_i = \det[r_{\pi(1)} - r_i,\; r_{\pi(2)} - r_i,\; r_{\pi(3)} - r_i]$ where $\pi$ is the CIP priority ordering. When CIP cannot establish a strict total order, such as when $|\mathcal{N}_i| < 3$, we set $\chi_i = 0$.
+$$\mathbf{g}_{ij} = \left[\|r_{ij}\|,\; \chi_i,\; \chi_j\right] \in \mathbb{R}^3.$$
+Including both endpoint volumes allows the message function to capture interactions between chiral centres.
+
+\textbf{4-body, parity-insensitive.} In order to remove the chirality sensitivity of the 4-body feature we take the magnitude of the volume $|\chi_i|$ instead:
+$$\mathbf{g}_{ij} = \left[\|r_{ij}\|,\; |\chi_i|,\; |\chi_j|\right] \in \mathbb{R}^3.$$
+
+\textbf{$\boldsymbol{n}$-body, parity-insensitive.} Using the eigendecomposition of the covariance matrix and frame set $\mathcal{F}_i$ defined in Section \ref{sec:n_body_frame}, we get the following message for the parity-insensitive frame averaged LRF:
+$$m_{ij} = \frac{1}{8} \sum_{g \in \mathcal{F}_i} \psi\!\left(h_i,\, h_j,\, \|r_{ij}\|,\, g^\top r_{ij}\right).$$
+The 8 projections are stacked along a batch dimension and processed through $\psi$ in a single forward pass, then averaged into a single vector. When $\Sigma_i$ has degenerate eigenvalues ($\min_{k \neq l} |\lambda_k - \lambda_l| < 10^{-6}$), the LRF projection is zeroed out (i.e. we set $g^\top r_{ij} := \boldsymbol{0}$).
+
+\textbf{$\boldsymbol{n}$-body, parity-sensitive.} Same as above, but we restrict our LRF set to $\mathcal{F}_i^+ = \{g \in \mathcal{F}_i \mid \det(g) = +1\}$:
+$$m_{ij} = \frac{1}{4} \sum_{g \in \mathcal{F}_i^+} \psi\!\left(h_i,\, h_j,\, \|r_{ij}\|,\, g^\top r_{ij}\right).$$
+The only difference from the parity-insensitive $n$-body condition is which frames are averaged over.
+ 
+\subsection{Datasets and Tasks}
+
+\textbf{QM9 \citep{ramakrishnan_quantum_2014}:} This is a dataset of ~130,000 small organic molecules with 19 quantum-chemical property labels. We will only evaluate our models on a small subset of 3k molecules on the dipole moment magnitude target $\mu$. As the target is a scalar magnitude it is O(3) invariant so we should expect our parity sensitive models to perform the same as their corresponding parity insensitive models. Divergence would signal a confound rather than a parity effect. We will use a 1k/1k/1k split, MSE loss, and MAE as our evaluation metric in original physical units after de-normalisation. We expect the higher body-order models to perform better, but the parity aware counterparts should perform about as well as the corresponding $O(3)$-invariant models.
+
+\textbf{ChiRo R/S Classification:} Binary classification of CIP stereodescriptors from \citet{adams_learning_2021}. A parity-insensitive model is provably limited to ~50\% (random chance). On the other hand, as R/S is a descriptor of molecule structure which is computed algorithmically, a parity-sensitive model with sufficient expressivity should reach near perfect accuracy. We use benchmark-provided splits, binary cross-entropy loss, and will report accuracy and ROC-AUC for each model.
+
+\textbf{ChIRo enantiomer docking ranking:} We adopt another benchmark from the \citep{adams_learning_2021} paper: enantiomer docking. Each molecule has a top docking score $s$ against an enantiosensitive protein pocket; the pickled split pairs enantiomers whose scores differ by margin $\geq 3$, so the two members of each pair are guaranteed to be separable only by a parity-sensitive model. This is less straightforward then R/S classification as docking score isn't exclusively based on the chirality of the molecule, in order to isolate the effect of chirality-sensitivity on performance we evaluate the model on the docking score ranking task, by checking how accurately the model ranks the scores of enantiomer pairs.
+ 
+\subsection{Training Protocol}
+
+All models: 4 message-passing layers, hidden dimension $d = 64$, Adam optimiser (LR $10^{-3}$), ReduceLROnPlateau (factor 0.9, patience 5, min LR $10^{-5}$), batch size 32. QM9 trains for 100 epochs, ChIRo (both R/S and docking) for 50. Best checkpoint selected by validation performance. Hyperparameters are fixed across all conditions — no per-condition tuning. Each configuration is run with 3 random seeds; we report mean $\pm$ standard deviation. For FA-LRF conditions, the input dimension of $\psi$ increases by 3 (the projection); MLP width remains $d = 64$.
+
+\section{Results}
+
+In this section we go over the results for each of the three experiments. We analyse these results in the next section.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=1\linewidth]{results_figure.png}
+    \caption{Experimental results: MAE on dipole prediction within QM9 (left), R/S Classification on the ChiRo dataset (middle), and docking ranking accuracy on the ChiRo dataset (right). The bar chart height is the mean performance value and each dot represents the performance of each seeded run (3 for each model). The clear thing to note is that the parity sensitive models (pink) performed better than the parity-blind models (blue) on both the R/S and the docking tasks.}
+    \label{fig:result_bar_chart}
+\end{figure}
+
+\begin{table}
+  \caption{Main results across the body-order $\times$ parity taxonomy. Parity-sensitive 2-body features do not exist (Section \ref{sec:parity_requires_high_body_proof}), so that cell is omitted.}
+  \label{tab:main_results}
+  \centering
+  \begin{tabular}{llccc}
+    \toprule
+    & & \multicolumn{3}{c}{Task} \\
+    \cmidrule(lr){3-5}
+    Body order & Parity & QM9 MAE $\downarrow$ & R/S accuracy $\uparrow$ & Docking rank acc.\ $\uparrow$ \\
+    \midrule
+    2      & Off & 0.8229 & 0.5241 & 0.5114 \\
+    \midrule
+    4      & Off & 0.8318 & 0.5255 & 0.4776 \\
+    4      & On  & 0.8769 & 0.9064 & 0.5478 \\
+    \midrule
+    $n$    & Off & 0.8049 & 0.5229 & 0.5153 \\
+    $n$    & On  & 0.7942 & 0.7312 & 0.5458 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+ 
+\section{Discussion}
+ 
+\subsection{Expectations vs Results}
+
+On QM9 the model using the n-body LRF features performs marginally better than the 2-body model as expected. Furthermore, we also observe that the LRF-8 and LRF-4 models perform about equally on the dipole moment prediction task (0.8049 vs 0.7942), which is reasonable given that dipole moments do not depend on molecule chirality. However the 4-body tetrahedral volume feature performs marginally worse in it's parity-blind form ($|\chi|$) and significantly worse with parity-sensitivity enabled than the simple 2-body model. This can be explained because tetrahedral volume is effectively a direct chiral centre tag with there existing a bijective relationship between if the volume is positive or negative and if that node is an R or S chiral centre. For a chirality independent task such as dipole moment prediction, this effectively amounts to a noise feature that has no correlation with the output, taking the absolute value of this noise decreases its effect, hence why $|\chi|$ performs better than $\chi$ as a feature (with MAE of 0.8318 vs 0.8769).
+
+The R/S classification task is the clearest demonstration of the effects of parity-sensitivity on model performance. As expected, distance, $|\chi|$, and LRF-8 are all parity blind and so perform almost as well as a random model. The slightly above baseline accuracy of about 52\% for all models on the task is likely due to random noise or a test set imbalance as we did not sample each set in enantiomer pairs. Because of this the graph itself (which is parity-invariant) becomes correlated with the label, thus leaking some chirality information. This is observed in the original \citet{adams_learning_2021} with SchNet achieving 54.5\% accuracy. On the other hand, enabling parity sensitivity dramatically increases performance. The 4-body model achieved 90.6\% accuracy ($\uparrow$ 38.0\% over 4-body parity off) and the n-body model achieved 73.1\% ($\uparrow$ 20.8\% over n-body parity off). There is a clear improvement in the expressivity of these models over their parity-blind counterparts. But $\chi$ performs better than the LRF-4 feature, even though under perfect conditions we would expect them to perform equally well.
+
+Performance on the docking accuracy task is less clear. Parity sensitivity does seem to improve performance for both the 4-body and the n-body model, with both models performing about the same. However, performance on this task is poor across the board, and the improvement is not significant enough to not rule out random noise. Mean rank accuracy for the 4 body parity sensitive model is 54.8\% compared with 47.8\% with parity sensitivity switched off, all three seeded runs performed better than any of the runs with parity off. The similar performance improvements were observed for the n-body models.
+
+\subsection{Limitations}
+
+The results highlight some limitations in our experimental design. In particular (1) it is not clear whether or not our LRF-4 model is just as if not more capable than the 4-body parity sensitive model and (2) it is unclear how important parity sensitivity is to performance on the ChiRo docking task.
+
+\textbf{Addressing (1):} As we discussed in the previous section, the LRF-4 model performs considerably worse than the 4-body parity sensitive model. A likely explanation for this is that $sgn(\chi)$ is essentially an R/S tag, whereas the LRF-4 feature is less obviously related to the molecule's chirality. We would expect this performance gap to decrease with more training or with more powerful models that are able to extract chirality information from the LRF better. Another related investigation would be to consider a model that incorporates the $\chi$ feature into the LRF-4 model to see if this further drives up performance. This is left as potential future work.
+
+\textbf{Addressing (2):} Although the ChiRo docking benchmark does seem to demonstrate that being parity sensitive by our definition is important for chirality-dependent tasks, it does not seem to demonstrate that it is in fact a necessary property for docking, rather just that it helps improve performance. Ideally we would have preferred to see the models perform about randomly with parity sensitivity switched off, and comparable to state of the art methods with it switched on, thus demonstrating that the key differentiator between these models is parity sensitivity. It would be insightful to rerun a similar experiment with a more powerful baseline model, and training it on the full dataset to investigate the importance of parity sensitivity to the model. Another factor may just be that the IGWL class of models which we have investigated here (ones where messages passed between layers are invariant) are simply not able to achieve good performance on this task, and that more powerful GWL class models (with fully equivariant layers) such as SEGNN \citet{brandstetter_geometric_2022} are needed.
+  
+\section{Conclusion and Outlook}
+
+In this work we showed, via both a geometric proof and experimentally, that increasing model complexity via increased body-order is not guaranteed to improve performance on chirality-sensitive tasks, such as R/S classification and docking score ranking. We further provide a mathematical definition of parity sensitivity allowing us to evaluate a priori whether or not a feature would allow a model to tell graph enantiomers apart. We use these findings to extend the GWL taxonomy of geometric GNNs and classify previous work as well as an array of commonly used features. Future work could further push the performance of these models by increasing training time or model complexity to more clearly demonstrate the importance of parity-sensitivity for more complex tasks like docking, as well as looking at how other kinds of stereochemistry such as cis/trans isomerism fit into the GWL framework.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

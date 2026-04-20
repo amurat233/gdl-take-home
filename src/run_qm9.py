@@ -1,11 +1,4 @@
-"""Top-level entry point for QM9 experiments.
-
-Requires the prepared data file to exist (see `prepare_data.py`):
-    uv run python prepare_data.py --dataset qm9 --target 0 --data-seed 0
-
-Example:
-    uv run python run_qm9.py --config body_2_parity_off --seed 0 --epochs 100
-"""
+"""QM9 entry point."""
 from __future__ import annotations
 
 import argparse
@@ -20,20 +13,16 @@ from train import MODEL_CONFIGS, run_experiment
 
 
 def main():
-    parser = argparse.ArgumentParser(description="QM9 dipole-moment experiments.")
-    parser.add_argument("--config", choices=list(MODEL_CONFIGS), required=True,
-                        help="One of: " + ", ".join(MODEL_CONFIGS))
-    parser.add_argument("--seed", type=int, default=0,
-                        help="Training seed (model init, DataLoader shuffle).")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", choices=list(MODEL_CONFIGS), required=True)
+    parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--target", type=int, default=0,
-                        help="QM9 target column (0 = dipole moment mu). Used to "
-                             "locate the prepared file unless --data-path is set.")
+                        help="QM9 column (0 = mu).")
     parser.add_argument("--batch-size", type=int, default=32)
-    parser.add_argument("--data-path", default=None,
-                        help="Prepared .pt file. Defaults to data/processed/qm9_target<N>.pt.")
+    parser.add_argument("--data-path", default=None)
     parser.add_argument("--results-csv", default="results_qm9.csv")
-    parser.add_argument("--cpu", action="store_true", help="Force CPU (skip MPS/CUDA).")
+    parser.add_argument("--cpu", action="store_true")
     args = parser.parse_args()
 
     device = get_device(prefer_mps=not args.cpu) if not args.cpu else torch.device("cpu")

@@ -1,23 +1,4 @@
-"""Batch experiment runner with CSV-based resume.
-
-Wraps run_experiment to drive multi-experiment sweeps from a single
-Python list. Designed for Colab: idempotent — re-running the same
-sweep skips rows already present in the results CSV, so a session
-disconnect just means re-running the cell.
-
-Requires prepared data files (run `prepare_data.py --all` first).
-
-Output schemas (compatible with run_qm9.py / run_chiro.py):
-  results_qm9.csv  : config, seed, data_seed, target, epochs,
-                     best_val_mae, test_mae, n_params
-  results_chiro.csv: task, config, seed, data_seed, max_per_split, epochs,
-                     best_val, test_at_best, test_acc, test_auc, n_params
-
-Each experiment dict requires `task` ('qm9' | 'rs' | 'docking') and
-`config` (one of MODEL_CONFIGS). Optional `data_path` overrides the default
-prepared-file location for that task (defaults to
-`data/processed/{rs,docking,qm9_target<N>}.pt`).
-"""
+"""Batch experiment runner with CSV-based resume."""
 from __future__ import annotations
 
 import csv
@@ -39,16 +20,9 @@ _QM9_FIELDS = ["config", "seed", "data_seed", "target", "epochs",
 _CHIRO_FIELDS = ["task", "config", "seed", "data_seed", "max_per_split", "epochs",
                  "best_val", "test_at_best", "test_acc", "test_auc", "n_params"]
 
-# Resume key: what identifies a unique training run. data_seed / max_per_split
-# are properties of the prepared file, not the spec, so they aren't part of
-# the key — change the prepared file and you should delete rows yourself.
 _QM9_KEY_COLS = ["config", "seed", "target", "epochs"]
 _CHIRO_KEY_COLS = ["task", "config", "seed", "epochs"]
 
-
-# ---------------------------------------------------------------------------
-# Spec normalisation + CSV resume
-# ---------------------------------------------------------------------------
 
 def _with_defaults(spec: dict) -> dict:
     task = spec.get("task")
@@ -57,18 +31,15 @@ def _with_defaults(spec: dict) -> dict:
     elif task in ("rs", "docking"):
         defaults = _CHIRO_DEFAULTS
     else:
-        raise ValueError(f"unknown task {task!r}; expected qm9, rs, or docking")
+        raise ValueError(task)
     out = dict(defaults)
     out.update(spec)
     if out["config"] not in MODEL_CONFIGS:
-        raise ValueError(
-            f"unknown config {out['config']!r}; choices: {list(MODEL_CONFIGS)}"
-        )
+        raise ValueError(out["config"])
     return out
 
 
 def _coerce(v):
-    """Cast CSV string ints back to int so tuple keys compare equal."""
     try:
         return int(v)
     except (ValueError, TypeError):
@@ -101,10 +72,6 @@ def _append_row(path: Path, row: dict, fieldnames: list[str]) -> None:
             writer.writeheader()
         writer.writerow(row)
 
-
-# ---------------------------------------------------------------------------
-# Per-task runners
-# ---------------------------------------------------------------------------
 
 def _run_qm9(spec: dict, device: torch.device, csv_path: Path) -> None:
     data_path = Path(spec["data_path"]) if spec.get("data_path") else default_prepared_path(
@@ -193,10 +160,6 @@ def _run_chiro(spec: dict, device: torch.device, csv_path: Path) -> None:
     }, _CHIRO_FIELDS)
 
 
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
-
 def run_sweep(
     experiments: Iterable[dict],
     *,
@@ -204,29 +167,7 @@ def run_sweep(
     device: torch.device | None = None,
     cpu: bool = False,
 ) -> None:
-    """Run a list of experiment specs end-to-end with resume from CSV.
-
-    Each spec is a dict with at minimum:
-        task   : 'qm9' | 'rs' | 'docking'
-        config : one of train.MODEL_CONFIGS
-
-    Optional keys (defaulted per task):
-        seed, epochs, batch_size,
-        target    (QM9 only; QM9 column index, default 0 = mu),
-        data_path (path to the prepared .pt file; defaults to
-                   data/processed/{rs,docking,qm9_target<N>}.pt).
-
-    Prepared files must exist — run `prepare_data.py --all` first. Each
-    prepared file carries its own `data_seed` / `max_per_split` metadata,
-    which is logged into the CSV rows.
-
-    Args:
-        experiments: iterable of spec dicts.
-        results_dir: where results_qm9.csv / results_chiro.csv live. On
-            Colab, point this at a Drive folder so rows survive disconnects.
-        device: explicit torch.device, or None to auto-pick MPS/CUDA/CPU.
-        cpu: force CPU (overrides device).
-    """
+    """Run a list of experiment specs end-to-end with resume from CSV."""
     device = torch.device("cpu") if cpu else (device or get_device())
     print(f"sweep device = {device}")
 
@@ -237,56 +178,35 @@ def run_sweep(
 
     qm9_done = _read_done(qm9_csv, _QM9_KEY_COLS)
     chiro_done = _read_done(chiro_csv, _CHIRO_KEY_COLS)
-    print(f"resume: {len(qm9_done)} QM9 row(s) + {len(chiro_done)} ChIRo row(s) "
-          f"already in {results_dir}")
 
     specs = [_with_defaults(s) for s in experiments]
-    n_total = len(specs)
-    n_run = 0
-    n_skip = 0
     for i, spec in enumerate(specs, 1):
         if spec["task"] == "qm9":
             key = _key(spec, _QM9_KEY_COLS); done = qm9_done; csv_path = qm9_csv
         else:
             key = _key(spec, _CHIRO_KEY_COLS); done = chiro_done; csv_path = chiro_csv
 
-        tag = f"[{i}/{n_total}] {spec['task']} {spec['config']} seed={spec['seed']}"
         if key in done:
-            print(f"SKIP {tag} (in CSV)")
-            n_skip += 1
+            print(f"Skipping {spec['config']}, already in {csv_path}")
             continue
 
-        print(f"\n=== {tag} ===")
+        print(f"\n=== [{i}/{len(specs)}] {spec['task']} {spec['config']} seed={spec['seed']} ===")
         if spec["task"] == "qm9":
             _run_qm9(spec, device, qm9_csv)
         else:
             _run_chiro(spec, device, chiro_csv)
         done.add(key)
-        n_run += 1
-
-    print(f"\nsweep done: ran {n_run}, skipped {n_skip}, total {n_total}")
-    print(f"results -> {results_dir}")
 
 
-# Convenience grid builder: cross product of configs x seeds for one task.
 def grid(task: str, configs: Iterable[str], seeds: Iterable[int],
          **fixed) -> list[dict]:
-    """Build [{task, config, seed, **fixed}, ...] for the cross product."""
     return [
         {"task": task, "config": c, "seed": s, **fixed}
         for c in configs for s in seeds
     ]
 
 
-# ---------------------------------------------------------------------------
-# Report sweep: every experiment defined in report.md
-# ---------------------------------------------------------------------------
-#
-# Per Section 4.4: 5 configs (all of MODEL_CONFIGS) x 3 seeds x 3 tasks.
-# QM9 = 100 epochs on target 0 (dipole moment mu); ChIRo R/S and docking
-# = 50 epochs. data_seed / max_per_split live in the prepared files written
-# by `prepare_data.py`, not here. Total = 45 experiments.
-
+# 5 configs x 3 seeds x 3 tasks = 45 runs.
 REPORT_CONFIGS = list(MODEL_CONFIGS)
 REPORT_SEEDS = [0, 1, 2]
 
@@ -300,20 +220,12 @@ REPORT_EXPERIMENTS: list[dict] = (
 if __name__ == "__main__":
     import argparse
 
-    parser = argparse.ArgumentParser(
-        description="Run every experiment defined in report.md (45 runs total). "
-                    "Requires prepared data files (run `prepare_data.py --all` "
-                    "first). Resumable: re-running skips rows already in "
-                    "results_*.csv."
-    )
-    parser.add_argument("--results-dir", default=".",
-                        help="Directory for results_qm9.csv / results_chiro.csv "
-                             "(point at Google Drive on Colab).")
-    parser.add_argument("--cpu", action="store_true", help="Force CPU.")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--results-dir", default=".")
+    parser.add_argument("--cpu", action="store_true")
     args = parser.parse_args()
 
-    print(f"running {len(REPORT_EXPERIMENTS)} experiments "
-          f"(5 configs x 3 seeds x 3 tasks)")
+    print(f"running {len(REPORT_EXPERIMENTS)} experiments")
     run_sweep(
         REPORT_EXPERIMENTS,
         results_dir=args.results_dir,

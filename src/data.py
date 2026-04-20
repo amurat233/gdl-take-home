@@ -1,37 +1,4 @@
-"""Dataset loaders and transforms.
-
-Prepared-file convention (shared by QM9 and the two ChIRo tasks):
-
-  One `torch.save`'d dict per prepared dataset, written by `prepare_data.py`.
-  Layout:
-
-      {
-          "name":          "rs" / "docking" / "qm9_target0" / ...,
-          "dataset":       "rs" | "docking" | "qm9",
-          "task":          "classification" | "ranking" | "regression",
-          "data_seed":     int,
-          "max_per_split": int | None,     # ChIRo only
-          "target":        int | None,     # QM9 only
-          "sizes":         {"train": N, "val": N, "test": N},
-          "mean":          float,
-          "std":           float,
-          "train":         [Data, ...],
-          "val":           [Data, ...],
-          "test":          [Data, ...],
-      }
-
-  Trainers call `load_prepared(path) -> dict` and `make_loaders(dict,
-  batch_size)` to consume it; prep-time knobs (`max_per_split`, `data_seed`)
-  are read from the dict for logging.
-
-Transforms:
-
-  - SetTarget:      pick one scalar column out of QM9's 19-dim data.y.
-  - PrecomputeChi:  run compute_cip_order + signed_volume_per_atom once per
-                    sample and store as `data.chi` (N, 1). Storing at the node
-                    level makes PyG batching trivial; cip_idx never leaves
-                    the transform so we avoid manual node-index offsetting.
-"""
+"""Dataset loaders, transforms, and prepared-file writers."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -47,8 +14,6 @@ from features import compute_cip_order, signed_volume_per_atom
 
 
 class SetTarget(BaseTransform):
-    """Select a single scalar target column from data.y."""
-
     def __init__(self, target_idx: int = 0):
         self.target_idx = target_idx
 
@@ -58,32 +23,11 @@ class SetTarget(BaseTransform):
 
 
 class PrecomputeChi(BaseTransform):
-    """Attach per-atom signed volume chi = (N, 1) to the Data object.
-
-    Zero everywhere CIP cannot rank the top-3 neighbours strictly (or atoms
-    with <3 bonded neighbours).
-    """
-
     def forward(self, data: Data) -> Data:
         cip_idx, mask = compute_cip_order(data)
         data.chi = signed_volume_per_atom(data.pos, cip_idx, mask).to(data.pos.dtype)
         return data
 
-
-# ---------------------------------------------------------------------------
-# ChIRo loaders
-# ---------------------------------------------------------------------------
-#
-# The Adams et al. (2022) splits ship as pandas DataFrames pickled with an
-# `rdkit_mol_cistrans_stereo` column (mol object + 1 conformer) and a task
-# target. We convert each row to a PyG Data and precompute chi.
-#
-# Node features (11-dim to match the MPNN default in_dim): atomic-number
-# one-hot over the ChIRo atom set [C, H, N, O, F, P, S, Cl, Br, I, Other].
-# This is intentionally simpler than ChIRo's 52-dim encoding (per the
-# project brief, we aren't comparing against ChIRo directly).
-# Edge features (4-dim to match the existing edge_dim=4): bond-type one-hot
-# over [SINGLE, DOUBLE, TRIPLE, AROMATIC].
 
 import pickle
 
@@ -99,7 +43,6 @@ _CHIRO_BONDS = [
 
 
 def _mol_to_data(mol, y: torch.Tensor) -> Data | None:
-    """Build a PyG Data from an RDKit mol with a conformer + precompute chi."""
     N = mol.GetNumAtoms()
     if N == 0 or mol.GetNumConformers() == 0:
         return None
@@ -147,17 +90,7 @@ def _process_chiro_split(
     seed: int,
     pair_subsample: bool = False,
 ) -> list[Data]:
-    """Load a ChIRo pickle split, convert to PyG Data list.
-
-    Subsampling is deterministic (seeded). When pair_subsample=True (docking),
-    we sample at the SMILES_nostereo (enantiomer-pair) level so that both
-    enantiomers of every retained pair survive — required for ranking
-    evaluation. Otherwise rows are sampled i.i.d.
-
-    Each Data also carries pair_id (per unique SMILES_nostereo) and
-    stereo_id (0 or 1 within a pair, based on the order the two stereo IDs
-    appear in the split), enabling ranking-accuracy evaluation.
-    """
+    """Load a ChIRo pickle split and convert it to a list of PyG Data."""
     with pickle_path.open("rb") as f:
         df = pickle.load(f)
 
@@ -222,11 +155,6 @@ def default_prepared_path(
     target: int | None = None,
     processed_dir: str | Path = PROCESSED_DIR_DEFAULT,
 ) -> Path:
-    """Canonical path for a prepared dataset file.
-
-    rs/docking:  <processed_dir>/{dataset}.pt
-    qm9:         <processed_dir>/qm9_target{N}.pt   (N = target index)
-    """
     processed_dir = Path(processed_dir).expanduser()
     if dataset == "qm9":
         if target is None:
@@ -234,19 +162,14 @@ def default_prepared_path(
         return processed_dir / f"qm9_target{target}.pt"
     if dataset in ("rs", "docking"):
         return processed_dir / f"{dataset}.pt"
-    raise ValueError(f"unknown dataset {dataset!r}; expected rs, docking, or qm9")
+    raise ValueError(dataset)
 
 
 def load_prepared(path: str | Path) -> dict:
-    """Load a prepared-dataset file. Raises FileNotFoundError with a hint."""
     path = Path(path).expanduser()
     if not path.exists():
         raise FileNotFoundError(
-            f"Prepared data not found at {path}.\n"
-            "Run prepare_data.py first, e.g.:\n"
-            "  uv run python prepare_data.py --all\n"
-            "or prepare a single dataset, e.g.:\n"
-            "  uv run python prepare_data.py --dataset rs --max-per-split 5000 --data-seed 0"
+            f"prepared data not found at {path}. run prepare_data.py first."
         )
     return torch.load(path, weights_only=False)
 
@@ -256,17 +179,12 @@ def make_loaders(
     batch_size: int = 32,
     num_workers: int = 0,
 ) -> tuple[DataLoader, DataLoader, DataLoader]:
-    """Build (train, val, test) DataLoaders from a prepared-dataset dict."""
     return (
         DataLoader(prepared["train"], batch_size=batch_size, shuffle=True,  num_workers=num_workers),
         DataLoader(prepared["val"],   batch_size=batch_size, shuffle=False, num_workers=num_workers),
         DataLoader(prepared["test"],  batch_size=batch_size, shuffle=False, num_workers=num_workers),
     )
 
-
-# ---------------------------------------------------------------------------
-# Prepare (writers)
-# ---------------------------------------------------------------------------
 
 def prepare_chiro(
     dataset: str,
@@ -275,19 +193,12 @@ def prepare_chiro(
     processed_dir: str | Path = PROCESSED_DIR_DEFAULT,
     max_per_split: int | None = 5000,
     data_seed: int = 0,
-    force: bool = False,
 ) -> Path:
-    """Write a prepared `.pt` file for one ChIRo task (rs or docking).
-
-    Combined dict schema documented at the top of this module. Docking data
-    is z-score normalised at prep time using train statistics.
-    """
+    """Write a prepared .pt file for one ChIRo task (rs or docking)."""
     if dataset not in _TASK_SPEC:
-        raise ValueError(f"unknown ChIRo task {dataset!r}; expected rs or docking")
+        raise ValueError(dataset)
 
     out_path = Path(out_path).expanduser() if out_path else default_prepared_path(dataset, processed_dir=processed_dir)
-    if out_path.exists() and not force:
-        return out_path
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     spec = _TASK_SPEC[dataset]
@@ -341,12 +252,9 @@ def prepare_qm9(
     val_size: int = 1000,
     test_size: int = 1000,
     data_seed: int = 0,
-    force: bool = False,
 ) -> Path:
-    """Write a prepared `.pt` file for a QM9 target (z-score normalised)."""
+    """Write a prepared .pt file for a QM9 target (z-score normalised)."""
     out_path = Path(out_path).expanduser() if out_path else default_prepared_path("qm9", target=target, processed_dir=processed_dir)
-    if out_path.exists() and not force:
-        return out_path
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     transform = Compose([SetTarget(target), PrecomputeChi()])
@@ -358,8 +266,6 @@ def prepare_qm9(
         "val":   perm[train_size : train_size + val_size],
         "test":  perm[train_size + val_size : train_size + val_size + test_size],
     }
-    # Materialise — dataset[i] applies the transform, so splits are plain
-    # Data lists ready for torch.save. No transform to re-apply at load time.
     splits: dict[str, list[Data]] = {s: [dataset[i] for i in idx[s]] for s in idx}
 
     ys = torch.stack([d.y for d in splits["train"]]).view(-1)

@@ -1,20 +1,4 @@
-"""Geometric feature computation for the body-order x parity hierarchy.
-
-Implements the three feature primitives used by models.py:
-
-  - pairwise_distance(pos, edge_index)           -> 2-body scalar
-  - signed_volume_per_atom(pos, cip_idx, mask)   -> 4-body pseudoscalar
-  - covariance_per_atom + lrf_frames             -> n-body LRF
-
-The signed volume requires a deterministic neighbour ordering; we use
-Chem.CanonicalRankAtoms(breakTies=False) as a CIP proxy (standard shortcut
-used by MolKGNN, ChIRo). See report Section 6.2 for the limitation caveat.
-
-Batching note: `cip_idx` is per-sample (PyG would need manual offsetting for
-node indices in a batch), so we precompute `chi = signed_volume_per_atom(...)`
-inside the PrecomputeChi transform in data.py and store it as a node-level
-(N,1) tensor. Then PyG batching is trivial.
-"""
+"""Geometric feature primitives: distance, signed volume, covariance LRF."""
 from __future__ import annotations
 
 import torch
@@ -25,13 +9,6 @@ from torch_geometric.utils import scatter
 
 from device import eigh_safe
 
-# ---------------------------------------------------------------------------
-# RDKit interop (ported from practical_4.to_rdkit + helpers)
-# ---------------------------------------------------------------------------
-
-# Matches practical_4's node feature encoding. First 5 one-hot slots are:
-#     ["F", "C", "Cl", "Br", "I"]   (plus "H"/"Unknown" etc. past idx 5).
-# QM9 in PyG encodes atom type in data.x[:, :5] (see practical_4 line ~150).
 _ALLOWABLE_ATOMS = ["F", "C", "Cl", "Br", "I", "H", "Unknown"]
 
 
@@ -49,11 +26,7 @@ def _to_bond_index(t: torch.Tensor) -> int:
 
 
 def to_rdkit(data) -> Chem.Mol:
-    """Build an RDKit Mol from a PyG QM9 Data (no coordinates attached).
-
-    Direct port of practical_4.to_rdkit without the position-writing branch
-    (we only need topology for CIP ranking).
-    """
+    """Build an RDKit Mol from a PyG QM9 Data (topology only, no coords)."""
     node_list = [_to_atom(data.x[i][:5]) for i in range(data.x.size(0))]
 
     mol = Chem.RWMol()
@@ -93,34 +66,13 @@ def to_rdkit(data) -> Chem.Mol:
     return largest, node_to_idx
 
 
-# ---------------------------------------------------------------------------
-# 2-body, parity-off: pairwise distance (O(3)-invariant)
-# ---------------------------------------------------------------------------
-
 def pairwise_distance(pos: torch.Tensor, edge_index: torch.Tensor) -> torch.Tensor:
-    """Return ||r_i - r_j||_2 per edge, shape (E, 1)."""
     src, dst = edge_index[0], edge_index[1]
     return (pos[src] - pos[dst]).norm(dim=-1, keepdim=True)
 
 
-# ---------------------------------------------------------------------------
-# 4-body, parity-on: CIP-ordered signed tetrahedral volume
-# (parity_off variant simply takes |chi| at the layer level, see models.py)
-# ---------------------------------------------------------------------------
-
 def compute_cip_order(data) -> tuple[torch.Tensor, torch.Tensor]:
-    """Compute a CIP-style ordered triple of neighbour indices per atom.
-
-    Returns:
-        cip_idx: (N, 3) int64. For atoms with >=3 neighbours where the top-3
-                 CIP ranks are strictly distinct, these are the global node
-                 indices of the three top-priority neighbours (descending
-                 priority). Zeros elsewhere (mask them out before use).
-        mask:    (N,) bool. True iff the atom has a valid ordered triple.
-
-    Uses Chem.CanonicalRankAtoms(mol, breakTies=False) as a CIP proxy. Full
-    CIP-2013 is out of scope; this shortcut is standard in MolKGNN / ChIRo.
-    """
+    """Per-atom ordered triple of top-3 CIP neighbour indices + validity mask."""
     N = int(data.x.size(0))
     cip_idx = torch.zeros(N, 3, dtype=torch.long)
     mask = torch.zeros(N, dtype=torch.bool)
@@ -138,8 +90,6 @@ def compute_cip_order(data) -> tuple[torch.Tensor, torch.Tensor]:
     except Exception:
         return cip_idx, mask
 
-    # For every heavy atom in the mol, look at its bonded neighbours, grab
-    # their CIP ranks, and if the top-3 ranks are strictly ordered pick them.
     for rd_a in mol.GetAtoms():
         rd_i = rd_a.GetIdx()
         node_i = idx_to_node.get(rd_i)
@@ -148,10 +98,8 @@ def compute_cip_order(data) -> tuple[torch.Tensor, torch.Tensor]:
         neighbours = [(ranks[nb.GetIdx()], nb.GetIdx()) for nb in rd_a.GetNeighbors()]
         if len(neighbours) < 3:
             continue
-        # Sort by descending CIP rank (higher rank = higher priority proxy).
         neighbours.sort(key=lambda t: t[0], reverse=True)
         top3 = neighbours[:3]
-        # Require strict ordering on the top 3 (no ties among highest-priority).
         r0, r1, r2 = top3[0][0], top3[1][0], top3[2][0]
         if not (r0 > r1 > r2):
             continue
@@ -164,11 +112,7 @@ def compute_cip_order(data) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 def compute_cip_order_from_mol(mol) -> tuple[torch.Tensor, torch.Tensor]:
-    """Same as compute_cip_order but for an already-constructed RDKit mol.
-
-    Assumes PyG node indices == RDKit atom indices (the case for the ChIRo
-    loaders, which build the PyG Data directly from the mol).
-    """
+    """compute_cip_order for an already-built mol (PyG idx == RDKit idx)."""
     N = mol.GetNumAtoms()
     cip_idx = torch.zeros(N, 3, dtype=torch.long)
     mask = torch.zeros(N, dtype=torch.bool)
@@ -198,12 +142,7 @@ def compute_cip_order_from_mol(mol) -> tuple[torch.Tensor, torch.Tensor]:
 def signed_volume_per_atom(
     pos: torch.Tensor, cip_idx: torch.Tensor, mask: torch.Tensor
 ) -> torch.Tensor:
-    """Per-atom signed volume chi = v1 . (v2 x v3), shape (N, 1).
-
-    v_k = pos[cip_idx[:, k]] - pos, with the atom itself as the central r_4.
-    Zeroed out where mask is False. Pure torch, vectorised, differentiable
-    w.r.t. pos (cip_idx and mask are discrete preprocessing inputs).
-    """
+    """Per-atom signed volume chi = v1 . (v2 x v3), shape (N, 1)."""
     N = pos.size(0)
     if N == 0:
         return torch.zeros(0, 1, device=pos.device, dtype=pos.dtype)
@@ -211,20 +150,11 @@ def signed_volume_per_atom(
     v1 = pos[cip_idx[:, 0]] - pos
     v2 = pos[cip_idx[:, 1]] - pos
     v3 = pos[cip_idx[:, 2]] - pos
-    # Scalar triple product == det[v1 v2 v3].
     chi = (v1 * torch.cross(v2, v3, dim=-1)).sum(dim=-1, keepdim=True)
     chi = chi * mask.to(chi.dtype).unsqueeze(-1)
-    return chi  # (N, 1)
+    return chi
 
 
-# ---------------------------------------------------------------------------
-# n-body: covariance-based LRF with sign-flip frame averaging
-# (parity_off: 8 frames = E(3)-invariant; parity_on: 4 right-handed = SE(3))
-# ---------------------------------------------------------------------------
-
-# The 8 sign-flip frames: each row is (alpha_1, alpha_2, alpha_3) in {-1,+1}.
-# After we force det(eigvec_matrix) = +1 below, the 4 right-handed frames
-# are exactly the rows whose product equals +1.
 SIGN_FLIP_SIGNS: torch.Tensor = torch.tensor(
     [
         [+1, +1, +1],
@@ -238,18 +168,12 @@ SIGN_FLIP_SIGNS: torch.Tensor = torch.tensor(
     ],
     dtype=torch.float32,
 )
-RIGHT_HANDED_MASK: torch.Tensor = SIGN_FLIP_SIGNS.prod(dim=1) > 0  # (8,) bool
-# Pre-sliced to avoid cross-device boolean indexing inside lrf_frames: with
-# SIGN_FLIP_SIGNS on MPS and a CPU mask, MPS silently falls back to CPU every
-# forward pass, which dominated the parity_on runtime.
-RIGHT_HANDED_SIGNS: torch.Tensor = SIGN_FLIP_SIGNS[RIGHT_HANDED_MASK]  # (4, 3)
+RIGHT_HANDED_MASK: torch.Tensor = SIGN_FLIP_SIGNS.prod(dim=1) > 0
+RIGHT_HANDED_SIGNS: torch.Tensor = SIGN_FLIP_SIGNS[RIGHT_HANDED_MASK]
 
 
 def covariance_per_atom(pos: torch.Tensor, edge_index: torch.Tensor) -> torch.Tensor:
-    """Per-atom covariance Sigma_i = mean_{j in N_i} r_ij r_ij^T.
-
-    Returns: (N, 3, 3). Atoms with no neighbours get a zero matrix.
-    """
+    """Per-atom covariance Sigma_i = mean_{j in N_i} r_ij r_ij^T, (N, 3, 3)."""
     src, dst = edge_index[0], edge_index[1]
     r_ij = pos[dst] - pos[src]                        # (E, 3)
     outer = r_ij.unsqueeze(-1) * r_ij.unsqueeze(-2)   # (E, 3, 3)
@@ -263,49 +187,24 @@ def lrf_frames(
     parity_sensitive: bool,
     eig_tol: float = 1e-6,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Build the per-atom set of sign-flip frames.
+    """Per-atom sign-flip frames: 4 right-handed if parity_sensitive else all 8."""
+    eigvals, eigvecs = eigh_safe(cov)
+    eigvals = eigvals.flip(-1)
+    eigvecs = eigvecs.flip(-1)
 
-    Args:
-        cov: (N, 3, 3) covariance matrices.
-        parity_sensitive: if True, return only the 4 right-handed frames;
-            otherwise all 8 sign-flip frames.
-        eig_tol: minimum eigenvalue-gap required for the frame to be valid.
-
-    Returns:
-        frames:      (N, K, 3, 3) with columns = sign-flipped eigenvectors.
-                     K = 4 if parity_sensitive else 8.
-        frame_valid: (N,) bool. False where eigenvalues are too degenerate
-                     (frame ill-defined; caller should zero out the message).
-    """
-    # eigh returns ascending eigenvalues. We want descending (largest variance
-    # axis first) so that the base eigenvector matrix has a canonical ordering.
-    eigvals, eigvecs = eigh_safe(cov)                # ascending
-    eigvals = eigvals.flip(-1)                       # descending
-    eigvecs = eigvecs.flip(-1)                       # reorder columns to match
-
-    # Force det(E) = +1 by flipping the last eigenvector column where det < 0.
-    # After this, "right-handed" frames = sign patterns with product +1,
-    # which makes RIGHT_HANDED_MASK a clean constant (see module-level).
-    dets = torch.linalg.det(eigvecs)                 # (N,)
+    # Force det(E) = +1 so right-handed frames correspond to product-+1 sign rows.
+    dets = torch.linalg.det(eigvecs)
     neg = dets < 0
     eigvecs = eigvecs.clone()
     eigvecs[neg, :, 2] = -eigvecs[neg, :, 2]
 
-    # Validity: smallest pairwise gap must exceed tolerance. Eigenvalues are
-    # descending, so adjacent gaps are the only ones that matter (gap_02 is
-    # bounded below by gap_01 + gap_12, but checking all pairs is cheap).
     g01 = (eigvals[..., 0] - eigvals[..., 1]).abs()
     g12 = (eigvals[..., 1] - eigvals[..., 2]).abs()
     g02 = (eigvals[..., 0] - eigvals[..., 2]).abs()
     min_gap = torch.minimum(torch.minimum(g01, g12), g02)
-    frame_valid = min_gap > eig_tol                  # (N,) bool
+    frame_valid = min_gap > eig_tol
 
-    # Select 4 or 8 sign patterns, broadcast to every atom.
     base_signs = RIGHT_HANDED_SIGNS if parity_sensitive else SIGN_FLIP_SIGNS
     signs = base_signs.to(eigvecs.device).to(eigvecs.dtype)
-
-    # eigvecs: (N, 3, 3) with columns = eigenvectors.
-    # signs:   (K, 3); signs[k, a] flips column a of the k-th frame.
-    # result:  (N, K, 3, 3) where frames[n, k, r, a] = eigvecs[n, r, a] * signs[k, a].
     frames = eigvecs.unsqueeze(1) * signs[None, :, None, :]
     return frames, frame_valid

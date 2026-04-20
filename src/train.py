@@ -1,11 +1,4 @@
-"""Training loops, metrics, and experiment runner.
-
-Keep everything flat and inline; this is a one-off project. Metrics are
-tiny helpers rather than a separate module.
-
-MODEL_CONFIGS enumerates the 5 cells of the body-order x parity taxonomy
-from the report, each with the MessagePassing layer class and kwargs.
-"""
+"""Training loops, metrics, and experiment runner."""
 from __future__ import annotations
 
 import copy
@@ -22,12 +15,7 @@ from device import seed_everything
 from models import DistanceLayer, LRFLayer, MPNNModel, SignedVolumeLayer
 
 
-# ---------------------------------------------------------------------------
-# Metrics
-# ---------------------------------------------------------------------------
-
 def mae(pred: torch.Tensor, true: torch.Tensor, std: float | None = None) -> float:
-    """Mean absolute error, optionally denormalised by std (physical units)."""
     err = (pred - true).abs()
     if std is not None:
         err = err * std
@@ -54,16 +42,7 @@ def ranking_accuracy(
     loader: _DataLoader,
     device: torch.device,
 ) -> float:
-    """Enantiomer ranking accuracy on the ChIRo docking split.
-
-    For each enantiomer pair in the split, average the model's predictions
-    across all conformers of each stereoisomer, then check whether the sign
-    of (pred_0 - pred_1) matches the sign of (true_0 - true_1). Pairs with
-    exactly one member present are skipped. A parity-insensitive model
-    produces identical predictions for enantiomer pairs (identical distance
-    graph), so every pair is a tie and accuracy collapses to 0.5 once ties
-    are broken randomly.
-    """
+    """Pairwise enantiomer ranking accuracy on the ChIRo docking split."""
     from collections import defaultdict
     model.eval()
     sum_pred: dict[tuple[int, int], float] = defaultdict(float)
@@ -97,10 +76,6 @@ def ranking_accuracy(
         total += 1
     return correct / max(total, 1)
 
-
-# ---------------------------------------------------------------------------
-# Loops (ported from practical_4 train/eval)
-# ---------------------------------------------------------------------------
 
 def train_epoch(
     model: nn.Module,
@@ -147,15 +122,6 @@ def eval_epoch(
     return metric_fn(pred, true)
 
 
-# ---------------------------------------------------------------------------
-# Model configs (one per cell of the body-order x parity taxonomy)
-# ---------------------------------------------------------------------------
-#
-# Keys: body_{order}_parity_{on|off}. Body order 3 is absent because the
-# theorem in report Section 3.3 shows no parity-sensitive scalar exists
-# below 4-body. body_2_parity_off is the distance baseline (parity flavour
-# is vacuous at body 2; there is no body_2_parity_on cell).
-
 MODEL_CONFIGS: dict[str, dict] = {
     "body_2_parity_off": dict(layer_cls=DistanceLayer,     layer_kwargs={}),
     "body_4_parity_on":  dict(layer_cls=SignedVolumeLayer, layer_kwargs={"parity_sensitive": True}),
@@ -164,10 +130,6 @@ MODEL_CONFIGS: dict[str, dict] = {
     "body_n_parity_on":  dict(layer_cls=LRFLayer,          layer_kwargs={"parity_sensitive": True}),
 }
 
-
-# ---------------------------------------------------------------------------
-# Experiment runner
-# ---------------------------------------------------------------------------
 
 def run_experiment(
     config: str,
@@ -184,23 +146,7 @@ def run_experiment(
     denorm_std: float | None = None,
     log_every: int = 10,
 ) -> dict:
-    """Train one (config, seed) run end-to-end.
-
-    Args:
-        config: key into MODEL_CONFIGS (e.g. "body_4_parity_on").
-        loaders: (train, val, test) dataloaders.
-        task: "regression" (QM9: MSE loss, MAE metric) or
-              "classification" (ChIRo R/S: BCE, ROC-AUC) or
-              "optrot" (ChIRo optical rotation: MSE, MAE + sign_accuracy).
-        n_epochs: number of training epochs.
-        seed: random seed.
-        device: training device.
-        denorm_std: z-score std used to un-normalise regression targets for
-            MAE reporting (QM9 only). None for classification.
-
-    Returns:
-        dict with keys: best_val, test_at_best, history (list of per-epoch tuples).
-    """
+    """Train one (config, seed) run end-to-end."""
     seed_everything(seed)
     train_loader, val_loader, test_loader = loaders
 
@@ -231,11 +177,11 @@ def run_experiment(
         mode = "max"
     elif task == "ranking":
         loss_fn = nn.functional.mse_loss
-        val_metric = None  # computed via ranking_accuracy(model, loader, device)
+        val_metric = None
         better = lambda new, best: (best is None) or (new > best)
         mode = "max"
     else:
-        raise ValueError(f"unknown task {task!r}")
+        raise ValueError(task)
 
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(

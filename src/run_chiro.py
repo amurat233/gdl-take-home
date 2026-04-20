@@ -1,18 +1,4 @@
-"""Top-level entry point for ChIRo experiments.
-
-Two tasks:
-
-  --task rs       : R/S binary classification (BCE loss, ROC-AUC + accuracy)
-  --task docking  : top_score regression (MSE loss, MAE in raw docking units)
-
-Requires the prepared data file to exist (see `prepare_data.py`):
-    uv run python prepare_data.py --dataset rs      --max-per-split 5000 --data-seed 0
-    uv run python prepare_data.py --dataset docking --max-per-split 5000 --data-seed 0
-
-Example:
-    uv run python run_chiro.py --task rs --config body_4_parity_on --seed 0 --epochs 50
-    uv run python run_chiro.py --task docking --config body_n_parity_on --seed 0 --epochs 50
-"""
+"""ChIRo entry point (rs + docking)."""
 from __future__ import annotations
 
 import argparse
@@ -27,16 +13,13 @@ from train import MODEL_CONFIGS, eval_epoch, mae, roc_auc, accuracy, run_experim
 
 
 def main():
-    parser = argparse.ArgumentParser(description="ChIRo R/S and docking experiments.")
+    parser = argparse.ArgumentParser()
     parser.add_argument("--task", choices=["rs", "docking"], required=True)
-    parser.add_argument("--config", choices=list(MODEL_CONFIGS), required=True,
-                        help="One of: " + ", ".join(MODEL_CONFIGS))
-    parser.add_argument("--seed", type=int, default=0,
-                        help="Training seed (model init, DataLoader shuffle).")
+    parser.add_argument("--config", choices=list(MODEL_CONFIGS), required=True)
+    parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch-size", type=int, default=32)
-    parser.add_argument("--data-path", default=None,
-                        help="Prepared .pt file. Defaults to data/processed/<task>.pt.")
+    parser.add_argument("--data-path", default=None)
     parser.add_argument("--results-csv", default="results_chiro.csv")
     parser.add_argument("--cpu", action="store_true")
     args = parser.parse_args()
